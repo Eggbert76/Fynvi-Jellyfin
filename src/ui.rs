@@ -1969,24 +1969,34 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.hits.push(([brand, 12, 140, 54], Act::Go(Page::Home)));
         }
         let navwidth = if width >= 1800 {
-            675
+            424
         } else if width >= 1300 {
-            505
+            380
+        } else if width < 1120 {
+            285
         } else {
-            if width < 1120 {
-                285
-            } else {
-                346
-            }
+            324
         };
-        let left = if width > 2200 {
-            (width - navwidth) / 2
+        let left = if width >= 1800 {
+            let (sx, _) = search_rect(width, pad);
+            ((width - navwidth) / 2)
+                .min(sx - 62 - navwidth)
+                .max(brand + 145)
         } else if width < 1120 && back {
             brand
         } else {
             brand + 145
         };
-        style::glass(d, [left - 5, 11, navwidth + 26, 56], 56, false);
+        // One restrained material, not a large capsule covering the artwork.
+        d.soft_panel(
+            [left - 4, 17, navwidth + 16, 42],
+            (if style::opaque() {
+                0xff000000
+            } else {
+                0x89000000
+            }) | style::palette().2,
+            34,
+        );
         for (i, (name, act)) in [
             ("Home", Act::Go(Page::Home)),
             ("Movies", browse("Movies", "Movie")),
@@ -2006,7 +2016,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         {
             let w = navwidth / 4;
             let x = left + i as i32 * w;
-            let r = [x, 12, w + if i == 3 { 18 } else { 0 }, 54];
+            let r = [x, 17, w + if i == 3 { 8 } else { 0 }, 42];
             let active = name == heading
                 || (name == "Series"
                     && matches!(page, Page::Series(..))
@@ -2014,18 +2024,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     && self.detail.is_none());
             let hot = inside(r, self.mouse);
             if active {
-                d.soft_panel([x + 4, 16, r[2] - 8, 44], 0x27000000 | FG, 44)
+                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x27000000 | FG, 30);
+                d.soft_panel([x + r[2] / 2 - 8, 53, 16, 2], 0xff000000 | accent(), 2);
+            } else if hot {
+                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x16000000 | FG, 30);
             }
             d.label(
                 r,
                 name,
-                if big {
-                    24
-                } else if width >= 1200 {
-                    20
-                } else {
-                    16
-                },
+                if big { 18 } else { 16 },
                 if active {
                     FG
                 } else if hot {
@@ -2033,7 +2040,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 } else {
                     DIM
                 },
-                true,
+                active,
                 true,
             );
             self.hits.push((r, act));
@@ -2041,15 +2048,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let right = width - pad.max(130);
         if self.detail.is_none() && !self.settings {
             let (sx, _) = search_rect(width, pad);
-            let nav_end = left + navwidth + 20;
+            let nav_end = left + navwidth + 12;
             let room = sx - nav_end;
             if room >= 108 {
                 {
-                    let r = [sx - 115, 18, 103, 42];
+                    let r = [sx - 98, 19, 86, 38];
                     d.label(
                         r,
                         "Explore",
-                        17,
+                        16,
                         if inside(r, self.mouse) { accent() } else { DIM },
                         true,
                         true,
@@ -2057,31 +2064,31 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.hits.push((r, Act::Explore));
                 }
             } else {
-                self.icon_button(d, [sx - 48, 19, 40, 40], 0xe774, Act::Explore)
+                self.icon_button(d, [sx - 46, 19, 38, 38], 0xe774, Act::Explore)
             }
         }
-        self.icon_button(d, [right - 46, 16, 46, 46], 0xe713, Act::Settings);
-        self.icon_button(d, [right - 104, 16, 46, 46], 0xe716, Act::ActivityPopover);
+        self.icon_button(d, [right - 44, 19, 38, 38], 0xe713, Act::Settings);
+        self.icon_button(d, [right - 94, 19, 38, 38], 0xe716, Act::ActivityPopover);
         if self.detail.is_none() && !self.settings {
             let (sx, sw) = search_rect(width, pad);
-            style::glass(d, [sx, 16, sw, 46], 46, false);
-            d.glyph([sx + 2, 16, 43, 46], 0xe721, 19, DIM);
+            style::glass(d, [sx, 19, sw, 38], 34, false);
+            d.glyph([sx + 2, 19, 43, 38], 0xe721, 17, DIM);
             if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
                 d.label(
-                    [sx + 46, 16, sw - 88, 46],
-                    if sw >= 280 {
+                    [sx + 46, 19, sw - 88, 38],
+                    if sw >= 260 {
                         "Search titles     Ctrl+F"
                     } else {
                         "Search"
                     },
-                    if big { 19 } else { 16 },
+                    16,
                     DIM,
                     false,
                     false,
                 );
             }
-            self.hits.push(([sx, 16, sw - 45, 46], Act::Focus));
-            self.icon_button(d, [sx + sw - 43, 19, 40, 40], 0xe72a, Act::Search);
+            self.hits.push(([sx, 19, sw - 40, 38], Act::Focus));
+            self.icon_button(d, [sx + sw - 37, 21, 34, 34], 0xe72a, Act::Search);
         }
     }
     unsafe fn cinema(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, index: i32, count: i32) {
@@ -3063,9 +3070,9 @@ fn search_rect(w: i32, pad: i32) -> (i32, i32) {
     let span = if w < 1050 {
         130
     } else if w >= 1800 {
-        379
+        280
     } else if w >= 1300 {
-        286
+        248
     } else {
         213
     };

@@ -162,10 +162,25 @@ impl Drop for FloatingHeader {
 }
 impl FloatingHeader {
     pub(super) unsafe fn hide(&mut self) {
-        if !self.window.is_null() {
+        if !self.window.is_null() && GetWindowLongW(self.window, GWL_STYLE) as u32 & WS_VISIBLE != 0
+        {
             ShowWindow(self.window, SW_HIDE);
         }
         self.alpha = 0;
+    }
+    pub(super) unsafe fn raise(&self) {
+        if !self.window.is_null() && GetWindowLongW(self.window, GWL_STYLE) as u32 & WS_VISIBLE != 0
+        {
+            SetWindowPos(
+                self.window,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
     }
     unsafe fn draw(&mut self, parent: HWND, a: i32, title: &str, sub: &str, hot: bool, alpha: u8) {
         let height = 76;
@@ -210,15 +225,18 @@ impl FloatingHeader {
         }
         if !self.window.is_null() {
             // The header always stays above the video and pause plate, but never takes input.
-            SetWindowPos(
-                self.window,
-                HWND_TOP,
-                rect[0],
-                rect[1],
-                a,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            let hidden = GetWindowLongW(self.window, GWL_STYLE) as u32 & WS_VISIBLE == 0;
+            if hidden || changed {
+                SetWindowPos(
+                    self.window,
+                    HWND_TOP,
+                    rect[0],
+                    rect[1],
+                    a,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | if hidden { 0 } else { SWP_NOZORDER },
+                );
+            }
             if changed || self.alpha != alpha {
                 if !self.fallback {
                     let size = SIZE { cx: a, cy: height };

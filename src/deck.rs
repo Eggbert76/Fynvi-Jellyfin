@@ -277,10 +277,8 @@ impl Deck {
         self.pointer = p;
         woke || self.console.panel.is_some()
             || self.console.drag != 0
-            || old.1 >= self.size.1
-            || p.1 >= self.size.1
-            || old.1 < 120
-            || p.1 < 120
+            || self.console_hover_changed(old, p)
+            || inside([18, 16, 52, 58], old) != inside([18, 16, 52, 58], p)
     }
     pub unsafe fn motion(&mut self) -> bool {
         self.last = std::time::Instant::now();
@@ -414,6 +412,7 @@ impl Deck {
                 ) != 0
             {
                 self.size.1 = top;
+                self.console.bar_rect[1] = top;
                 return false;
             }
         }

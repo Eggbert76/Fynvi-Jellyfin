@@ -1199,11 +1199,9 @@ unsafe fn resize_check(h: HWND, state: &RefCell<View>) {
             rgb(style::tone(BG)),
             "right and bottom margins are filled"
         );
-        assert!(v
-            .ui
-            .hits
-            .iter()
-            .any(|(r, act)| matches!(act, Act::Settings) && r[0] == rect.right - 176));
+        assert!(v.ui.hits.iter().any(|(r, act)| matches!(act, Act::Settings)
+            && r[0] == rect.right - 174
+            && r[2] == 38));
         eprintln!("Synchronous frame {} x {}", rect.right, rect.bottom);
     };
     SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);

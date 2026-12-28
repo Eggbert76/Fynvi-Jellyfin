@@ -99,6 +99,12 @@ pub struct Console {
     pub(super) overlay: HWND,
     pub(super) glass: HWND,
     layered: bool,
+    presented: Option<(i32, u64)>,
+    pub(super) bar_rect: Box4,
+    sheet_rect: Box4,
+    sheet_presented: Option<u64>,
+    #[cfg(test)]
+    presents: usize,
     bar: Option<window::Surface>,
     sheet: Option<window::Surface>,
     pub(super) keyboard: bool,
@@ -118,6 +124,12 @@ impl Default for Console {
             overlay: null_mut(),
             glass: null_mut(),
             layered: true,
+            presented: None,
+            bar_rect: [0; 4],
+            sheet_rect: [0; 4],
+            sheet_presented: None,
+            #[cfg(test)]
+            presents: 0,
             bar: None,
             sheet: None,
             keyboard: false,
@@ -165,6 +177,36 @@ pub(super) unsafe extern "system" fn pane_proc(h: HWND, m: u32, p: usize, l: isi
 }
 pub(super) const AUDIO: usize = 1001;
 pub(super) const SUB: usize = 1002;
+unsafe fn frame_hash(surface: &mut window::Surface, a: i32, b: i32) -> u64 {
+    GdiFlush();
+    let mut hash = 0xcbf29ce484222325u64;
+    for y in 0..b {
+        for pixel in surface.row(y, a) {
+            hash = (hash ^ (*pixel & 0xffffff) as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+fn hover_target(width: i32, p: (i32, i32)) -> (usize, i32) {
+    let l = layout(width);
+    if inside(l.seek, p) {
+        return (1, p.0);
+    }
+    if inside(l.volume, p) {
+        return (2, 0);
+    }
+    if let Some((_, key)) = l.buttons.iter().find(|(r, _)| inside(*r, p)) {
+        return (*key, 0);
+    }
+    (0, 0)
+}
+impl Deck {
+    pub(super) fn console_hover_changed(&self, old: (i32, i32), new: (i32, i32)) -> bool {
+        let local = |p: (i32, i32)| (p.0 - console_x(self.size.0), p.1 - self.size.1);
+        hover_target(console_width(self.size.0), local(old))
+            != hover_target(console_width(self.size.0), local(new))
+    }
+}
 struct Layout {
     volume: Box4,
     seek: Box4,
@@ -666,10 +708,27 @@ impl Deck {
                 DeleteObject(region);
             }
         }
-        SetWindowPos(o, HWND_TOP, x, y, a, b, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        let out = GetDC(o);
-        BitBlt(out, 0, 0, a, b, mem, 0, 0, SRCCOPY);
-        ReleaseDC(o, out);
+        let rect = [x, y, a, b];
+        let hidden = GetWindowLongW(o, GWL_STYLE) as u32 & WS_VISIBLE == 0;
+        if hidden || self.console.sheet_rect != rect {
+            SetWindowPos(
+                o,
+                HWND_TOP,
+                x,
+                y,
+                a,
+                b,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | if hidden { 0 } else { SWP_NOZORDER },
+            );
+            self.console.sheet_rect = rect;
+        }
+        let hash = frame_hash(self.console.sheet.as_mut().unwrap(), a, b);
+        if hidden || self.console.sheet_presented != Some(hash) {
+            let out = GetDC(o);
+            BitBlt(out, 0, 0, a, b, mem, 0, 0, SRCCOPY);
+            ReleaseDC(o, out);
+            self.console.sheet_presented = Some(hash);
+        }
     }
     pub unsafe fn draw(&mut self, h: HWND, a: i32, b: i32) {
         if self.controls.mini.is_some() {
@@ -688,9 +747,17 @@ impl Deck {
             self.video_size = (a, video_height);
             MoveWindow(self.host, 0, 0, a, video_height, 1);
         }
+        let pause_was_visible = !self.pause.layer.is_null()
+            && GetWindowLongW(self.pause.layer, GWL_STYLE) as u32 & WS_VISIBLE != 0;
         self.pause
             .draw(h, a, video_height, self.duration.saturating_sub(self.pos));
+        let pause_raised = !pause_was_visible
+            && !self.pause.layer.is_null()
+            && GetWindowLongW(self.pause.layer, GWL_STYLE) as u32 & WS_VISIBLE != 0;
         self.draw_header(h, a);
+        if pause_raised {
+            self.header.raise();
+        }
         if !floating || rise == 0 {
             if !self.console.glass.is_null()
                 && GetWindowLongW(self.console.glass, GWL_STYLE) as u32 & WS_VISIBLE != 0
@@ -862,6 +929,9 @@ impl Deck {
             );
         }
         if floating {
+            let hash = frame_hash(self.console.bar.as_mut().unwrap(), a, BAR)
+                ^ if style::opaque() { 1 } else { 0 };
+            let needs_update = self.console.presented != Some((a, hash));
             if self.console.glass.is_null() {
                 let inst = GetModuleHandleW(null());
                 let name = w("FynviGlassBar");
@@ -894,7 +964,31 @@ impl Deck {
                 }
             }
             let g = self.console.glass;
-            if self.console.layered {
+            if g.is_null() {
+                ReleaseDC(h, dc);
+                return;
+            }
+            let hidden = GetWindowLongW(g, GWL_STYLE) as u32 & WS_VISIBLE == 0;
+            let rect = [x, top, a, BAR];
+            let size_changed = self.console.bar_rect[2..] != rect[2..];
+            if hidden || self.console.bar_rect != rect || pause_raised {
+                SetWindowPos(
+                    g,
+                    HWND_TOP,
+                    x,
+                    top,
+                    a,
+                    BAR,
+                    SWP_NOACTIVATE
+                        | if hidden || pause_raised {
+                            0
+                        } else {
+                            SWP_NOZORDER
+                        },
+                );
+                self.console.bar_rect = rect;
+            }
+            if self.console.layered && (needs_update || hidden) {
                 GdiFlush();
                 // Keep type and accent controls solid over bright footage. Give the
                 // smoked glass a fine stationary grain, with more light at the rim.
@@ -968,26 +1062,43 @@ impl Deck {
                     self.console.layered = false;
                     SetWindowLongW(g, GWL_EXSTYLE, WS_EX_NOACTIVATE as i32);
                 }
+                self.console.presented = Some((a, hash));
+                #[cfg(test)]
+                {
+                    self.console.presents += 1;
+                }
             }
-            let mut rc = RECT::default();
-            GetClientRect(g, &mut rc);
-            if rc.right != a || rc.bottom != BAR {
+            if !self.console.layered && (size_changed || hidden) {
                 let region = CreateRoundRectRgn(0, 0, a + 1, BAR + 1, 40, 40);
                 if SetWindowRgn(g, region, 0) == 0 {
                     DeleteObject(region);
                 }
             }
-            SetWindowPos(g, HWND_TOP, x, top, a, BAR, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            if !self.console.layered {
+            if !self.console.layered && (needs_update || hidden) {
                 SetWindowLongPtrW(g, GWLP_USERDATA, mem as isize);
                 let dst = GetDC(g);
                 BitBlt(dst, 0, 0, a, BAR, mem, 0, 0, SRCCOPY);
                 ReleaseDC(g, dst);
+                self.console.presented = Some((a, hash));
+            }
+            if hidden {
+                ShowWindow(g, SW_SHOWNOACTIVATE);
             }
         } else {
             BitBlt(dc, 0, top, a, BAR, mem, 0, 0, SRCCOPY);
         }
         self.draw_panel(h, dc);
+        if pause_raised && self.console.panel.is_some() && !self.console.overlay.is_null() {
+            SetWindowPos(
+                self.console.overlay,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
         ReleaseDC(h, dc);
     }
 }
@@ -1101,6 +1212,17 @@ mod tests {
                 assert!(d.console.panel.is_none());
             }
             d.draw(h, 1440, 800);
+            let play = layout(console_width(1440)).buttons[0].0;
+            let p = (console_x(1440) + play[0] + 10, d.size.1 + play[1] + 10);
+            d.point(p);
+            d.draw(h, 1440, 800);
+            let count = d.console.presents;
+            assert!(!d.point((p.0 + 1, p.1)));
+            d.draw(h, 1440, 800);
+            assert_eq!(
+                d.console.presents, count,
+                "identical hover must not re-present"
+            );
             let [x, _, width, _] = layout(console_width(1440)).volume;
             let x = x + console_x(1440);
             d.press(x + width / 2, 760);

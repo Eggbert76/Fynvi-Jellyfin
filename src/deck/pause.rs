@@ -4,6 +4,7 @@ pub(super) struct Pause {
     pub(super) layer: HWND,
     bitmap: Option<window::Surface>,
     phase: f32,
+    alpha: u8,
     stamp: Option<std::time::Instant>,
     key: (i32, i32, i64, String, bool),
     pub logo: Option<Image>,
@@ -149,17 +150,29 @@ impl Pause {
                 );
             }
             SetWindowLongPtrW(self.layer, GWLP_USERDATA, buf.dc as isize);
-            SetWindowPos(self.layer, HWND_TOP, 0, 0, a, b, SWP_NOACTIVATE);
+            SetWindowPos(
+                self.layer,
+                HWND_TOP,
+                0,
+                0,
+                a,
+                b,
+                SWP_NOACTIVATE
+                    | if GetWindowLongW(self.layer, GWL_STYLE) as u32 & WS_VISIBLE != 0 {
+                        SWP_NOZORDER
+                    } else {
+                        0
+                    },
+            );
             InvalidateRect(self.layer, null(), 0);
             self.key = key;
         }
         let f = self.phase;
-        SetLayeredWindowAttributes(
-            self.layer,
-            0,
-            (183. * f * f * (3. - 2. * f)) as u8,
-            LWA_ALPHA,
-        );
+        let alpha = (183. * f * f * (3. - 2. * f)) as u8;
+        if self.alpha != alpha {
+            SetLayeredWindowAttributes(self.layer, 0, alpha, LWA_ALPHA);
+            self.alpha = alpha;
+        }
         if GetWindowLongW(self.layer, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
             ShowWindow(self.layer, SW_SHOWNOACTIVATE);
         }

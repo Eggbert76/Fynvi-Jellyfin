@@ -83,16 +83,10 @@ impl Ui {
         act: Act,
     ) {
         let hover = inside(r, self.mouse);
-        if selected || hover {
-            d.panel(
-                r,
-                if selected {
-                    style::mix(surface(), accent(), 15)
-                } else {
-                    hot()
-                },
-                14,
-            );
+        if selected {
+            style::glass(d, r, 16, false);
+        } else if hover {
+            d.soft_panel(r, 0x10000000 | FG, 14);
         }
         if selected {
             d.panel([r[0] + 1, r[1] + 10, 3, r[3] - 20], accent(), 4);
@@ -154,8 +148,13 @@ impl Ui {
     ) {
         let [x, y, w, h] = r;
         let hover = !self.scrolling() && inside(r, self.mouse);
-        style::glass(d, r, style::GLASS_CORNER, hover);
-        let big = h >= 95;
+        // Rows form a quiet continuous list rather than independent slabs.
+        // The material is reserved for the navigation selection and controls.
+        if hover {
+            d.soft_panel(r, 0x12000000 | FG, 12);
+        }
+        d.panel([x + 16, y + h - 1, w - 32, 1], border(), 0);
+        let big = h >= 86;
         let reserved = if on.is_some() {
             if big {
                 112
@@ -222,11 +221,7 @@ impl Ui {
         } else {
             let (bw, bh) = if big { (154, 44) } else { (126, 36) };
             let button = [x + w - bw - 18, y + (h - bh) / 2, bw, bh];
-            d.panel(
-                button,
-                style::mix(surface(), FG, if hover { 17 } else { 8 }),
-                12,
-            );
+            style::glass(d, button, 18, hover);
             d.label(
                 button,
                 label,
@@ -240,29 +235,37 @@ impl Ui {
     }
     pub unsafe fn settings_view(&mut self, d: &Brush, width: i32, height: i32) {
         self.settings_state.scroll_track = None;
-        let outer = (width / 25).clamp(24, 64);
+        let outer = (width / 40).clamp(24, 64);
         let span = width - outer * 2;
         let left = outer;
-        let rail = (width / 9).clamp(218, 300);
-        let x = left + rail + 34;
-        let w = span - rail - 48;
-        let top = 100;
-        let roomy = width >= 2200 && height >= 760;
-        let navstep = if roomy { 52 } else { 40 };
+        let spacious = width >= 2200 && height >= 760;
+        let rail = (width / 10).clamp(200, if spacious { 288 } else { 248 });
+        let mut x = left + rail + 38;
+        let w = (span - rail - 52).min(
+            if self.settings_state.category == Category::Appearance && spacious {
+                2480
+            } else {
+                1400
+            },
+        );
+        let top = 80;
+        let navstep = if spacious { 52 } else { 40 };
         let split = top + 50 + 5 * navstep;
         let bottom = height - 20;
         // Native header and quiet sidebar share the app's active theme.
-        d.panel([0, 0, width, height], BG, 0);
-        self.icon_button(d, [left, 16, 44, 44], 0xe72b, Act::Back);
-        d.logo(left + 58, 20);
-        d.label([left + 216, 12, 220, 55], "Settings", 23, FG, true, false);
-        d.panel([left, 78, span, 1], border(), 0);
-        style::glass(
-            d,
-            [left, top, rail, height - top - 20],
-            style::GLASS_CORNER,
-            false,
-        );
+        d.panel([0, 0, width, height], style::palette().1, 0);
+        if !style::opaque() {
+            d.wash(
+                [0, 0, width, height],
+                0x16000000 | style::palette().2,
+                0x08000000 | style::palette().4,
+                false,
+            );
+        }
+        self.icon_button(d, [left, 13, 38, 38], 0xe72b, Act::Back);
+        d.label([left + 51, 10, 168, 43], "Settings", 23, FG, true, false);
+        d.panel([left, 64, span, 1], border(), 0);
+        d.panel([left + rail + 13, top, 1, height - top - 20], border(), 0);
         d.label(
             [left + 16, top + 10, rail - 32, 26],
             "Preferences",
@@ -370,14 +373,14 @@ impl Ui {
             desc
         };
         self.settings_heading(d, x, top, w, title, description);
-        let clip_top = top + 86;
+        let clip_top = top + 78;
         let saved = d.clip([x, clip_top, w, bottom - clip_top]);
         let start = self.hits.len();
         let mut y = clip_top - self.settings_state.scroll;
-        let row = if roomy { 112 } else { 76 };
-        let columns = if w >= 1450 { 2 } else { 1 };
+        let row = if spacious { 96 } else { 66 };
+        let columns = 1;
         let gap = 16;
-        let cell = (w - gap * (columns - 1)) / columns;
+        let mut cell = (w - gap * (columns - 1)) / columns;
         let mut col = 0;
         macro_rules! flush {
             () => {
@@ -412,12 +415,12 @@ impl Ui {
         }
         match self.settings_state.category {
             Category::Appearance => {
-                let paired = columns == 2;
-                let tile_h = if roomy { 108 } else { 58 };
-                let palette_width = if paired { cell } else { w };
+                let paired = w >= 1000;
+                let tile_h = if spacious { 104 } else { 68 };
+                let palette_width = if paired { (w - 24) / 2 } else { w };
                 self.settings_section(d, x, y, palette_width, "Theme");
                 style::themes(self, d, x, y + 36, palette_width, tile_h);
-                let ax = if paired { x + cell + gap } else { x };
+                let ax = if paired { x + palette_width + 24 } else { x };
                 if !paired {
                     y += tile_h + 54;
                 }
@@ -435,7 +438,7 @@ impl Ui {
                 for (i, (name, c)) in colours.into_iter().enumerate() {
                     let r = [ax + i as i32 * step, y, step - 8, tile_h];
                     let selected = accent() == c;
-                    d.panel(r, if selected { c } else { border() }, 14);
+                    d.panel(r, if selected { c } else { border() }, 16);
                     d.panel(
                         [r[0] + 2, y + 2, r[2] - 4, tile_h - 4],
                         if inside(r, self.mouse) {
@@ -443,13 +446,13 @@ impl Ui {
                         } else {
                             surface()
                         },
-                        12,
+                        14,
                     );
-                    let dot = if roomy { 34 } else { 18 };
+                    let dot = if spacious { 30 } else { 20 };
                     d.soft_panel(
                         [
                             r[0] + r[2] / 2 - dot / 2,
-                            y + if roomy { 15 } else { 8 },
+                            y + if spacious { 17 } else { 10 },
                             dot,
                             dot,
                         ],
@@ -459,12 +462,12 @@ impl Ui {
                     d.label(
                         [
                             r[0],
-                            y + if roomy { 60 } else { 30 },
+                            y + if spacious { 57 } else { 34 },
                             r[2],
-                            if roomy { 36 } else { 22 },
+                            if spacious { 34 } else { 26 },
                         ],
                         name,
-                        if roomy { 18 } else { 13 },
+                        if spacious { 18 } else { 13 },
                         if selected { c } else { FG },
                         selected,
                         true,
@@ -472,7 +475,15 @@ impl Ui {
                     self.hits.push((r, Act::Accent(i)));
                 }
                 y += tile_h + 32;
-                self.settings_section(d, x, y, w, "Library & motion");
+                // Wide screens display two complete preference groups, rather
+                // than alternating unrelated rows across a huge grid.
+                let two_groups = w >= 1500;
+                let group_top = y;
+                let origin = x;
+                if two_groups {
+                    cell = (w - 30) / 2;
+                }
+                self.settings_section(d, x, y, cell, "Library & motion");
                 y += 36;
                 toggle!(
                     "Featured titles",
@@ -511,8 +522,14 @@ impl Ui {
                     self.hub.enabled("ambient")
                 );
                 flush!();
-                y += 10;
-                self.settings_section(d, x, y, w, "Personalise Home");
+                let library_end = y;
+                if two_groups {
+                    x += cell + 30;
+                    y = group_top;
+                } else {
+                    y += 10;
+                }
+                self.settings_section(d, x, y, cell, "Personalise Home");
                 y += 36;
                 item!(
                     "Row order",
@@ -545,6 +562,8 @@ impl Ui {
                     Act::ConfigToggle("home_other"),
                     self.hub.enabled("home_other")
                 );
+                x = origin;
+                y = y.max(library_end);
             }
             Category::Playback => {
                 self.settings_section(d, x, y, w, "Subtitle preferences");

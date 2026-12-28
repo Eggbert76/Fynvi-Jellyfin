@@ -603,8 +603,16 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
                     .filter(|(_, a)| matches!(a, Act::Toggle(1) | Act::Toggle(2)))
                     .collect();
                 assert_eq!(cards.len(), 2);
-                assert_eq!(cards[0].0[1], cards[1].0[1]);
-                assert!(cards[1].0[0] + cards[1].0[2] >= width - 100);
+                assert_eq!(cards[0].0[0], cards[1].0[0]);
+                assert!(cards[0].0[1] < cards[1].0[1]);
+                assert!(cards[0].0[2] <= 1250);
+                let home = u
+                    .hits
+                    .iter()
+                    .find(|(_, a)| matches!(a, Act::HomeOrder))
+                    .unwrap();
+                assert_eq!(home.0[1], cards[0].0[1]);
+                assert!(home.0[0] > cards[0].0[0] + cards[0].0[2]);
             }
             if std::env::var_os("LUMA_PREVIEW").is_some() && (width == 1440 || width == 3440) {
                 dump(

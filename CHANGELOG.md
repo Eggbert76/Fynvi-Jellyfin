@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-alpha.3.1 - Glass refinement
+
+- Keep the floating playback console and track popovers in stable native window layers; skip identical frame uploads and redraw controls only when their hover target changes. Avoid repeatedly raising the header or pause overlay and preserve seek, volume and fullscreen controls.
+- Refine Settings with quieter divided preference rows, a restrained sidebar, responsive grouped appearance controls and clearer typography on large displays.
+- Make the Home navigation, search box and quick controls more compact while retaining the glass aesthetic and existing actions.
+
 ## 3.0.0-alpha.3 - Glass design preview
 
 - Shared glass materials, secondary controls, Settings cards, context popovers and toast styling; reduced-transparency preference.
