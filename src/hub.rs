@@ -465,6 +465,7 @@ impl Ui {
                 if let Some(v) = &self.detail {
                     let id = txt(v, "Id").to_owned();
                     let save = v["UserData"]["IsFavorite"] != true;
+                    let generation = self.gen;
                     thread::spawn(move || {
                         let result = api
                             .request(
@@ -473,7 +474,7 @@ impl Ui {
                                 None,
                             )
                             .map(|_| save);
-                        let _ = tx.send(Msg::Fav(id, result));
+                        let _ = tx.send(Msg::Fav(generation, id, result));
                     });
                 }
             }
@@ -488,11 +489,13 @@ impl Ui {
                 ],
             ) {
                 1 => {
-                    self.busy = true;
+                    let (generation, cancel) = self.begin_load();
+                    let mut api = api;
+                    api.cancel = Some(cancel);
                     self.status = "Choosing an unwatched film…".into();
                     thread::spawn(move || {
                         let v=api.list(&format!("/Items?UserId={}&Recursive=true&IsPlayed=false&IncludeItemTypes=Movie&Fields=Overview,Genres,MediaStreams&SortBy=Random&Limit=1",api.user)).into_iter().next();
-                        let _ = tx.send(Msg::Surprise(v));
+                        let _ = tx.send(Msg::Surprise(generation, v));
                     });
                 }
                 2 => {
@@ -564,6 +567,15 @@ impl Ui {
                 }
                 labels.push("Repair installation".into());
                 labels.push("Check for updates".into());
+                labels.push(format!(
+                    "Windows system proxy: {}",
+                    if self.hub.config["system_proxy"] == true {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ));
+                labels.push("Export privacy-safe diagnostics".into());
                 let n = menu(h, &labels);
                 match n {
                     1 => {
@@ -590,6 +602,21 @@ impl Ui {
                     }
                     9 => runtime::setup(),
                     10 => update::check_public(),
+                    11 => self.action(Act::ToggleProxy),
+                    12 => match crate::diagnostics::export() {
+                        Ok(path) => {
+                            self.hub.fx.toast("Diagnostics exported");
+                            let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                                None,
+                                windows::core::w!("open"),
+                                windows::core::PCWSTR(w(&path.to_string_lossy()).as_ptr()),
+                                windows::core::PCWSTR::null(),
+                                windows::core::PCWSTR::null(),
+                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                            );
+                        }
+                        Err(_) => self.hub.fx.toast("Could not export diagnostics"),
+                    },
                     _ => {}
                 }
                 self.hub.save();

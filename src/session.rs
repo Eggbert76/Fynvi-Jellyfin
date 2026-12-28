@@ -43,6 +43,7 @@ pub fn load() -> Option<Api> {
         user,
         token,
         device,
+        ..Default::default()
     })
 }
 pub fn forget() {

@@ -137,6 +137,109 @@ fn playback_negotiation() {
     assert!(negotiate(&api, "movie", &transcode, false, false).is_err());
     assert!(negotiate(&api, "movie", &info, false, false).is_err());
 }
+type Report = (&'static str, i64, bool);
+#[derive(Default)]
+struct ReportState {
+    start: Option<Report>,
+    progress: Option<Report>,
+    stopped: Option<Report>,
+    finished: bool,
+}
+#[derive(Default)]
+struct Reports {
+    state: std::sync::Mutex<ReportState>,
+    wake: std::sync::Condvar,
+}
+impl Reports {
+    fn push(&self, report: Report) {
+        let mut state = self.state.lock().unwrap();
+        if state.finished || state.stopped.is_some() {
+            return;
+        }
+        match report.0 {
+            "" => state.start = Some(report),
+            "/Stopped" => state.stopped = Some(report),
+            _ => state.progress = Some(report),
+        }
+        self.wake.notify_one();
+    }
+    fn finish(&self) {
+        self.state.lock().unwrap().finished = true;
+        self.wake.notify_one();
+    }
+    fn next(&self) -> Option<Report> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if let Some(report) = state
+                .start
+                .take()
+                .or_else(|| state.progress.take())
+                .or_else(|| state.stopped.take())
+            {
+                return Some(report);
+            }
+            if state.finished {
+                return None;
+            }
+            state = self.wake.wait(state).unwrap();
+        }
+    }
+}
+static ACTIVE_REPORTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn drain_on_exit() {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while ACTIVE_REPORTS.load(std::sync::atomic::Ordering::Acquire) > 0
+        && std::time::Instant::now() < until
+    {
+        thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+#[test]
+fn progress_mailbox() {
+    let reports = Reports::default();
+    reports.push(("", 0, false));
+    for i in 1..500 {
+        reports.push(("/Progress", i, false));
+    }
+    reports.push(("/Stopped", 500, true));
+    reports.push(("/Progress", 999, false));
+    reports.finish();
+    assert_eq!(reports.next(), Some(("", 0, false)));
+    assert_eq!(reports.next(), Some(("/Progress", 499, false)));
+    assert_eq!(reports.next(), Some(("/Stopped", 500, true)));
+    assert_eq!(reports.next(), None);
+}
+#[test]
+fn progress_mailbox_stalled_worker() {
+    let reports = std::sync::Arc::new(Reports::default());
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    reports.push(("", 0, false));
+    let worker = {
+        let reports = reports.clone();
+        thread::spawn(move || {
+            assert_eq!(reports.next(), Some(("", 0, false)));
+            started_tx.send(()).unwrap();
+            release_rx
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap();
+            assert_eq!(reports.next(), Some(("/Progress", 999, false)));
+            assert_eq!(reports.next(), Some(("/Stopped", 1000, false)));
+            assert_eq!(reports.next(), None);
+        })
+    };
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    for i in 1..1000 {
+        reports.push(("/Progress", i, false));
+    }
+    reports.push(("/Stopped", 1000, false));
+    reports.finish();
+    // Closing playback can finish before the blocked worker resumes.
+    release_tx.send(()).unwrap();
+    worker.join().unwrap();
+}
 pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<()> {
     if !runtime::has_playback() {
         return Err(
@@ -147,6 +250,12 @@ pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<
     let mut last = "No playable media source".to_owned();
     let mut previous = String::new();
     for (direct, remux) in [(true, true), (false, true), (false, false)] {
+        if port
+            .as_ref()
+            .is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Ok(());
+        }
         let media = match playback_info(&api, &id, direct, remux) {
             Ok(media) => media,
             Err(e) => {
@@ -158,7 +267,9 @@ pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<
             continue;
         }
         previous = media.url.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<(&'static str, i64, bool)>();
+        let reports = std::sync::Arc::new(Reports::default());
+        let worker = reports.clone();
+        let notify = port.as_ref().map(|p| p.updates.clone());
         let (a, i, s, session, method) = (
             api.clone(),
             id.clone(),
@@ -166,16 +277,27 @@ pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<
             media.session.clone(),
             media.method,
         );
-        let reports = thread::spawn(move || {
-            let mut result = Ok(());
-            for (action, pos, paused) in rx {
-                let data = json!({"ItemId":i,"MediaSourceId":s,"PlaySessionId":session,"PositionTicks":pos,"IsPaused":paused,"PlayMethod":method,"CanSeek":true});
-                result = a
-                    .raw(&format!("/Sessions/Playing{action}"), Some(data))
-                    .map(|_| ())
-                    .map_err(|_| "Could not save playback progress".to_string());
+        ACTIVE_REPORTS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        thread::spawn(move || {
+            struct Worker;
+            impl Drop for Worker {
+                fn drop(&mut self) {
+                    ACTIVE_REPORTS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                }
             }
-            result
+            let _worker = Worker;
+            while let Some((action, pos, paused)) = worker.next() {
+                let data = json!({"ItemId":i,"MediaSourceId":s,"PlaySessionId":session,"PositionTicks":pos,"IsPaused":paused,"PlayMethod":method,"CanSeek":true});
+                if a.raw(&format!("/Sessions/Playing{action}"), Some(data))
+                    .is_err()
+                    && action == "/Stopped"
+                {
+                    crate::diagnostics::event("playback_sync_failed");
+                    if let Some(tx) = &notify {
+                        let _ = tx.send(Msg::SyncFailed);
+                    }
+                }
+            }
         });
         let loaded = std::cell::Cell::new(false);
         let result = unsafe {
@@ -190,30 +312,33 @@ pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<
                     if a.is_empty() {
                         loaded.set(true);
                     }
-                    let _ = tx.send((a, p, b));
+                    reports.push((a, p, b));
                 },
             )
         };
-        drop(tx);
-        let sync = reports.join().map_err(|_| "Progress worker stopped")?;
+        reports.finish();
         if !loaded.get()
             && media.method != "DirectPlay"
             && !media.session.is_empty()
             && !api.device.is_empty()
         {
             // A failed/cancelled HLS startup may already have created an encoder.
-            let _ = api.request(
-                &format!(
-                    "/Videos/ActiveEncodings?DeviceId={}&PlaySessionId={}",
-                    enc(&api.device),
-                    enc(&media.session)
-                ),
-                "DELETE",
-                None,
-            );
+            let a = api.clone();
+            let session = media.session.clone();
+            thread::spawn(move || {
+                let _ = a.request(
+                    &format!(
+                        "/Videos/ActiveEncodings?DeviceId={}&PlaySessionId={}",
+                        enc(&a.device),
+                        enc(&session)
+                    ),
+                    "DELETE",
+                    None,
+                );
+            });
         }
         match result {
-            Ok(()) => return sync,
+            Ok(()) => return Ok(()),
             Err(e) if loaded.get() => return Err(e),
             Err(e) => last = e,
         }
@@ -470,6 +595,12 @@ unsafe fn run(
     let opening = std::time::Instant::now();
     loop {
         if let Some(p) = &port {
+            if p.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                if loaded {
+                    report("/Stopped", pos, paused != 0);
+                }
+                return Ok(());
+            }
             while let Ok(cmd) = p.commands.try_recv() {
                 if cmd == "stats" {
                     stats_visible = !stats_visible;

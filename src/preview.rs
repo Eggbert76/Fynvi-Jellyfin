@@ -476,6 +476,7 @@ mod tests {
             user: "user".into(),
             token: "sample".into(),
             device: "test".into(),
+            ..Default::default()
         };
         let server = thread::spawn(move || {
             for stream in socket.incoming() {

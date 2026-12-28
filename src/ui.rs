@@ -11,13 +11,15 @@ pub enum Msg {
     Sheet(String, i64, Vec<u8>),
     More(u64, Value),
     Discover(u64, Vec<Section>),
-    Fav(String, Res<bool>),
-    Surprise(Option<Value>),
-    Login(Res<Api>),
-    Data(Res<Vec<Section>>),
+    Fav(u64, String, Res<bool>),
+    Surprise(u64, Option<Value>),
+    Login(u64, Res<Api>),
+    Connection(u64, Res<()>),
+    Data(u64, Res<Vec<Section>>),
     Art(u64, String, Vec<u8>),
     Time(i64, i64, bool),
     Done(Res<()>),
+    SyncFailed,
 }
 #[derive(Clone)]
 pub enum Act {
@@ -49,6 +51,9 @@ pub enum Act {
     Now(Value),
     Focus,
     Login,
+    TestConnection,
+    ToggleProxy,
+    CancelLoad,
     Go(Page),
     Back,
     Logout,
@@ -89,6 +94,8 @@ pub struct Ui {
     pub scroll: i32,
     pub limit: i32,
     pub busy: bool,
+    pub load_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub key_focus: Option<Box4>,
     pub status: String,
     pub mouse: (i32, i32),
     pub hits: Vec<(Box4, Act)>,
@@ -125,13 +132,78 @@ fn pos(v: &Value) -> i64 {
     num(&v["UserData"], "PlaybackPositionTicks").max(0)
 }
 impl Ui {
-    fn fetch(&mut self) {
-        self.gen += 1;
+    fn cancel_load(&mut self) {
+        if self.busy {
+            crate::diagnostics::event("load_cancelled");
+        }
+        if let Some(cancel) = self.load_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.gen = self.gen.wrapping_add(1);
         self.jobs = 0;
         self.art.retain(|_, img| img.is_some());
-        let Some(api) = self.api.clone() else { return };
+        self.busy = false;
+        self.key_focus = None;
+    }
+    pub fn begin_load(&mut self) -> (u64, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.cancel_load();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.load_cancel = Some(cancel.clone());
         self.busy = true;
-        self.status = "Loading…".into();
+        (self.gen, cancel)
+    }
+    unsafe fn reset_session(&mut self, expired: bool) {
+        self.cancel_load();
+        self.activity.close();
+        self.web_home = None;
+        self.preview.clear();
+        self.hub.fx.inline.clear();
+        self.hub.fx.hovered = None;
+        self.hub.ctx.popup = None;
+        self.hub.ctx.queue.clear();
+        self.hub.pending = None;
+        self.hub.history.clear();
+        self.hub.data = Value::Null;
+        self.hub.serial = self.hub.serial.wrapping_add(1);
+        self.hub.editing.clear();
+        self.hub.seerr = false;
+        self.spotlight = None;
+        self.hero_cache = None;
+        self.settings = false;
+        self.art.clear();
+        self.sections.clear();
+        self.reels.clear();
+        self.offsets.clear();
+        self.stack.clear();
+        self.detail = None;
+        self.scroll = 0;
+        self.target = 0;
+        self.limit = 0;
+        if let Some(api) = self.api.take() {
+            SetWindowTextW(self.edits[0], w(&api.base).as_ptr());
+        }
+        if !cfg!(test) {
+            session::forget();
+        }
+        for e in &self.edits[1..] {
+            SetWindowTextW(*e, w("").as_ptr());
+        }
+        self.status = if expired {
+            SESSION_EXPIRED.into()
+        } else {
+            String::new()
+        };
+        SetFocus(self.edits[1]);
+    }
+    fn fetch(&mut self) {
+        let Some(mut api) = self.api.clone() else {
+            return;
+        };
+        let (generation, cancel) = self.begin_load();
+        api.cancel = Some(cancel);
+        self.jobs = 0;
+        self.art.retain(|_, img| img.is_some());
+        self.status = "Loading from Jellyfin…".into();
         self.target = self.scroll;
         self.hub.serial += 1;
         self.hub.history.clear();
@@ -142,10 +214,112 @@ impl Ui {
         let page = self.stack.last().unwrap().0.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Msg::Data(api.page(&page)));
+            let _ = tx.send(Msg::Data(generation, api.page(&page)));
         });
     }
+    pub fn focus_order(&self, width: i32, height: i32) -> Vec<Box4> {
+        let mut rects: Vec<_> = self
+            .hits
+            .iter()
+            .filter_map(|(r, a)| {
+                let center = (r[0] + r[2] / 2, r[1] + r[3] / 2);
+                let allowed = !self.busy
+                    || matches!(
+                        a,
+                        Act::CancelLoad
+                            | Act::Back
+                            | Act::Go(_)
+                            | Act::Search
+                            | Act::Reload
+                            | Act::Logout
+                    );
+                (allowed
+                    && r[2] > 0
+                    && r[3] > 0
+                    && center.0 >= 0
+                    && center.0 < width
+                    && center.1 >= 0
+                    && center.1 < height)
+                    .then_some(*r)
+            })
+            .collect();
+        rects.sort_by_key(|r| (r[1], r[0]));
+        rects.dedup();
+        rects
+    }
+    pub unsafe fn focus_step(&mut self, h: HWND, reverse: bool) {
+        let mut rc = RECT::default();
+        GetClientRect(h, &mut rc);
+        let order = self.focus_order(rc.right, rc.bottom);
+        let login = self.api.is_none() && self.hub.editing.is_empty();
+        let current = GetFocus();
+        let input = self
+            .edits
+            .iter()
+            .position(|e| *e == current && IsWindowVisible(*e) != 0);
+        if login && !self.busy {
+            if let Some(i) = input.filter(|i| *i < 3) {
+                if (!reverse && i < 2) || (reverse && i > 0) {
+                    SetFocus(self.edits[if reverse { i - 1 } else { i + 1 }]);
+                    self.key_focus = None;
+                    return;
+                }
+            }
+        }
+        if order.is_empty() {
+            self.key_focus = None;
+            return;
+        }
+        let index = self
+            .key_focus
+            .and_then(|r| order.iter().position(|other| *other == r));
+        if login
+            && !self.busy
+            && index.is_some_and(|i| (!reverse && i + 1 == order.len()) || (reverse && i == 0))
+        {
+            self.key_focus = None;
+            SetFocus(self.edits[if reverse { 2 } else { 0 }]);
+            return;
+        }
+        let next = match index {
+            Some(i) if reverse => (i + order.len() - 1) % order.len(),
+            Some(i) => (i + 1) % order.len(),
+            None if reverse => order.len() - 1,
+            None => 0,
+        };
+        SetFocus(h);
+        self.key_focus = Some(order[next]);
+    }
+    pub unsafe fn activate_focus(&mut self) -> bool {
+        let Some(rect) = self.key_focus.take() else {
+            return false;
+        };
+        if let Some((_, act)) = self.hits.iter().rev().find(|(r, _)| *r == rect).cloned() {
+            self.action(act);
+            true
+        } else {
+            false
+        }
+    }
+    pub unsafe fn draw_focus(&mut self, d: &Brush, width: i32, height: i32) {
+        if let Some(r) = self.key_focus {
+            if !self.focus_order(width, height).contains(&r) {
+                self.key_focus = None;
+                return;
+            }
+            let [x, y, a, b] = r;
+            for r in [
+                [x - 2, y - 2, a + 4, 2],
+                [x - 2, y + b, a + 4, 2],
+                [x - 2, y, 2, b],
+                [x + a, y, 2, b],
+            ] {
+                d.panel(r, FG, 0);
+            }
+        }
+    }
     pub unsafe fn action(&mut self, act: Act) {
+        self.key_focus = None;
         self.hub.ctx.popup = None;
         self.hero_cache = None;
         if self.activity.open {
@@ -209,8 +383,42 @@ impl Ui {
             return;
         }
         if self.busy {
+            if self.deck.is_some() {
+                return;
+            }
+            match act {
+                Act::CancelLoad => {
+                    self.cancel_load();
+                    self.status = CANCELLED.into();
+                    return;
+                }
+                Act::Back if self.api.is_none() || self.stack.len() <= 1 => {
+                    self.cancel_load();
+                    self.status = CANCELLED.into();
+                    return;
+                }
+                Act::Search if self.api.is_some() && read(self.edits[3]).trim().is_empty() => {
+                    ShowWindow(self.edits[3], SW_SHOWNA);
+                    SetFocus(self.edits[3]);
+                    return;
+                }
+                Act::Back | Act::Go(_) | Act::Search | Act::Reload | Act::Logout
+                    if self.api.is_some() =>
+                {
+                    self.cancel_load();
+                }
+                _ => return,
+            }
+        }
+        if self.api.is_none()
+            && !matches!(
+                act,
+                Act::Login | Act::TestConnection | Act::ToggleProxy | Act::Back | Act::CancelLoad
+            )
+        {
             return;
         }
+        self.key_focus = None;
         let tx = self.tx.clone();
         self.status.clear();
         if self.hub.pending.is_some() && !matches!(act, Act::PlayNext | Act::CancelNext) {
@@ -233,6 +441,7 @@ impl Ui {
                 | Act::Toggle(_)
                 | Act::Settings
                 | Act::Options
+                | Act::ToggleProxy
                 | Act::EditDone(_)
         ) {
             self.settings = false
@@ -313,6 +522,36 @@ impl Ui {
             Act::Shift(name, idx) => {
                 self.offsets.insert(name, idx);
             }
+            Act::CancelLoad => {
+                self.cancel_load();
+                self.status = CANCELLED.into();
+            }
+            Act::ToggleProxy => {
+                let enabled = self.hub.config["system_proxy"] != true;
+                self.hub.config["system_proxy"] = json!(enabled);
+                if let Some(api) = &mut self.api {
+                    api.proxy = enabled;
+                }
+                self.hub.save();
+                self.status = if enabled {
+                    "Windows system proxy enabled."
+                } else {
+                    "Direct server connection enabled."
+                }
+                .into();
+            }
+            Act::TestConnection => {
+                let url = read(self.edits[0]);
+                let proxy = self.hub.config["system_proxy"] == true;
+                let (generation, _) = self.begin_load();
+                self.status = "Testing connection…".into();
+                thread::spawn(move || {
+                    let _ = tx.send(Msg::Connection(
+                        generation,
+                        Api::connection_test(&url, proxy),
+                    ));
+                });
+            }
             Act::Login => {
                 if self.api.is_some() {
                     return;
@@ -323,10 +562,14 @@ impl Ui {
                     self.status = "Enter your Jellyfin username.".into();
                     return;
                 }
-                self.busy = true;
+                let proxy = self.hub.config["system_proxy"] == true;
+                let (generation, _) = self.begin_load();
                 self.status = "Connecting…".into();
                 thread::spawn(move || {
-                    let _ = tx.send(Msg::Login(Api::login(url, name, pw)));
+                    let _ = tx.send(Msg::Login(
+                        generation,
+                        Api::login_with_proxy(url, name, pw, proxy),
+                    ));
                 });
             }
             Act::Go(page) => {
@@ -371,24 +614,12 @@ impl Ui {
                 }
             }
             Act::Logout => {
-                self.activity.close();
-                session::forget();
-                if let Some(api) = self.api.take() {
+                if let Some(api) = self.api.clone() {
                     thread::spawn(move || {
                         let _ = api.raw("/Sessions/Logout", Some(json!({})));
                     });
                 }
-                self.gen += 1;
-                self.art.clear();
-                self.hub.history.clear();
-                self.hub.data = Value::Null;
-                self.hub.serial += 1;
-                self.target = self.scroll;
-                self.sections.clear();
-                self.offsets.clear();
-                self.stack.clear();
-                self.detail = None;
-                SetWindowTextW(self.edits[3], w("").as_ptr());
+                self.reset_session(false);
             }
             Act::Open(v) => {
                 let name = txt(&v, "Name").to_string();
@@ -456,6 +687,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub unsafe fn poll(&mut self) -> bool {
         let mut dirty = false;
+        if self.deck.is_none() && self.api.as_ref().is_some_and(Api::is_expired) {
+            self.reset_session(true);
+            return true;
+        }
         if self.activity.due() {
             if let Some(api) = self.api.clone() {
                 self.activity.refresh(api, self.tx.clone());
@@ -495,7 +730,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         self.sections.append(&mut rows);
                     }
                 }
-                Msg::Surprise(v) => {
+                Msg::Surprise(g, v) => {
+                    if g != self.gen || self.api.is_none() {
+                        continue;
+                    }
+                    self.load_cancel = None;
                     self.busy = false;
                     if let Some(v) = v {
                         self.status.clear();
@@ -505,7 +744,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                 }
                 Msg::Changed(user, id, cmd, res) => self.changed(user, id, cmd, res),
-                Msg::Fav(id, r) => match r {
+                Msg::Fav(g, id, r) if g == self.gen => match r {
                     Ok(saved) => {
                         self.hub.fx.toast(if saved {
                             "Added to favourites"
@@ -523,6 +762,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                     Err(e) => self.status = e,
                 },
+                Msg::Fav(_, _, _) => {}
                 Msg::Art(g, key, bytes) => {
                     if g == self.gen {
                         self.jobs = self.jobs.saturating_sub(1);
@@ -530,7 +770,27 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         self.art.insert(key, Image::decode(bytes, logo));
                     }
                 }
-                Msg::Login(result) => {
+                Msg::Connection(g, result) => {
+                    if g != self.gen || self.api.is_some() {
+                        continue;
+                    }
+                    self.load_cancel = None;
+                    self.busy = false;
+                    self.status = match result {
+                        Ok(()) => "Jellyfin is reachable. You can sign in.".into(),
+                        Err(e) => e,
+                    };
+                }
+                Msg::Login(g, result) => {
+                    if g != self.gen || self.api.is_some() {
+                        if let Ok(api) = result {
+                            thread::spawn(move || {
+                                let _ = api.raw("/Sessions/Logout", Some(json!({})));
+                            });
+                        }
+                        continue;
+                    }
+                    self.load_cancel = None;
                     self.busy = false;
                     match result {
                         Ok(api) => {
@@ -542,7 +802,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         Err(e) => self.status = e,
                     }
                 }
-                Msg::Data(result) => {
+                Msg::Data(g, result) => {
+                    if g != self.gen || self.api.is_none() {
+                        continue;
+                    }
                     self.busy = false;
                     self.status.clear();
                     match result {
@@ -561,6 +824,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                     .and_then(|s| s.1.first().cloned());
                                 let tx = self.tx.clone();
                                 let g = self.gen;
+                                let mut api = api;
+                                api.cancel = self.load_cancel.clone();
                                 thread::spawn(move || {
                                     let _ = tx.send(Msg::Discover(g, api.discover(seed)));
                                 });
@@ -569,7 +834,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                 self.status = "No titles found.".into()
                             }
                         }
-                        Err(e) => self.status = e,
+                        Err(e) => {
+                            crate::diagnostics::event("connection_failed");
+                            self.status = e;
+                        }
                     }
                 }
                 Msg::Mixer(level, mute, aid, sid) => {
@@ -618,6 +886,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         d.ready = true;
                     }
                 }
+                Msg::SyncFailed => {
+                    self.hub
+                        .fx
+                        .toast("Could not save final playback progress. Check the server.");
+                }
                 Msg::Done(result) => {
                     if let Some(d) = self.deck.take() {
                         let closing = d.closing;
@@ -648,11 +921,21 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.busy = false;
                     match result {
                         Ok(()) if self.hub.pending.is_some() => {}
+                        Ok(()) if self.api.as_ref().is_some_and(Api::is_expired) => {
+                            self.reset_session(true);
+                        }
                         Ok(()) => self.fetch(),
-                        Err(e) => self.status = e,
+                        Err(e) => {
+                            crate::diagnostics::event("playback_failed");
+                            self.status = e;
+                        }
                     }
                 }
             }
+        }
+        if self.deck.is_none() && self.api.as_ref().is_some_and(Api::is_expired) {
+            self.reset_session(true);
+            return true;
         }
         dirty
     }
@@ -728,7 +1011,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
         }
         let tx = self.tx.clone();
-        let api = self.api.clone().unwrap();
+        let mut api = self.api.clone().unwrap();
+        api.cancel = self.load_cancel.clone();
         let g = self.gen;
         self.jobs += 1;
         self.art.insert(key.clone(), None);
@@ -816,7 +1100,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let signed = self.api.is_some();
         let split = (width * 43 / 100).clamp(438, 620);
         let x = (split - 344) / 2;
-        let y = (height - 486) / 2;
+        let y = (height - 540) / 2;
         for (i, &edit) in self.edits.iter().enumerate() {
             let visible = if signed {
                 i == 3
@@ -879,9 +1163,31 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     false,
                 )
             }
-            self.button(d, [x, y + 364, 344, 44], "Sign in", Act::Login, true);
+            if self.busy {
+                self.button(d, [x, y + 364, 344, 44], "Cancel", Act::CancelLoad, false);
+            } else {
+                self.button(d, [x, y + 364, 344, 44], "Sign in", Act::Login, true);
+                self.button(
+                    d,
+                    [x, y + 415, 166, 34],
+                    "Test connection",
+                    Act::TestConnection,
+                    false,
+                );
+                self.button(
+                    d,
+                    [x + 174, y + 415, 170, 34],
+                    if self.hub.config["system_proxy"] == true {
+                        "Proxy: Windows"
+                    } else {
+                        "Proxy: Direct"
+                    },
+                    Act::ToggleProxy,
+                    false,
+                );
+            }
             d.label(
-                [x, y + 421, 350, 60],
+                [x, y + 458, 350, 62],
                 if self.status.is_empty() {
                     "Use HTTPS outside your trusted network. Luma remembers this session on this PC."
                 } else {
@@ -964,7 +1270,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             d.label(
                 [x, y + 368, sw, 32],
-                &format!("Luma 2.2.1     /     {}", self.api.as_ref().unwrap().base),
+                &format!("Luma 2.3.0     /     {}", self.api.as_ref().unwrap().base),
                 16,
                 DIM,
                 false,
@@ -1410,9 +1716,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             if !self.status.is_empty() {
                 d.label([l, 115, span, 44], &self.status, 21, DIM, false, false);
                 if self.busy {
+                    self.button(d, [l, 160, 140, 36], "Cancel load", Act::CancelLoad, false);
                     for i in 0..4 {
-                        style::shimmer(d, [l + i * (span / 4), 185, span / 4 - 14, span / 6])
+                        style::shimmer(d, [l + i * (span / 4), 210, span / 4 - 14, span / 6])
                     }
+                } else if self.sections.is_empty() {
+                    self.button(d, [l, 160, 140, 36], "Retry", Act::Reload, false);
                 }
             }
         }
@@ -1596,7 +1905,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         if !self.prefs[4] {
             cinema_fade(d, full, (b / 3).max(170), 0x172436);
         }
-        let pad = (a / 26).clamp(53, 154);
+        let pad = margin(a);
         let left = x + pad;
         let big = a >= 2100;
         let font = if big {
@@ -1670,7 +1979,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             let ticks = num(v, "RunTimeTicks").saturating_sub(pos(v));
             if let Some(end) = deck::finishes(ticks) {
-                fields.push(format!("Ends at {end}"))
+                fields.push(format!("Ends {end} if played now"))
             }
         }
         d.label(
@@ -1715,20 +2024,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 false,
             );
         }
-        let info = [left - 9, base, btn, btn];
-        d.glyph(
-            info,
-            0xe946,
-            btn / 2,
-            if inside(info, self.mouse) {
-                accent()
-            } else {
-                FG
-            },
-        );
-        self.hits.push((info, Act::Info(v.clone())));
         let series = txt(v, "Type") == "Series";
-        let button = [left + btn + 8, base, btn * 3 + 12, btn];
+        let label = if series {
+            "Episodes"
+        } else if pos(v) > 0 {
+            "Resume"
+        } else {
+            "Play"
+        };
+        let button = [left, base, btn * 3 + 12, btn];
         d.panel(
             button,
             if inside(button, self.mouse) {
@@ -1738,25 +2042,30 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             },
             btn,
         );
+        // Measure the actual label and centre the icon/text as a single group.
+        let f = crate::paint::font(font + 1, true);
+        let prev = SelectObject(d.0, f);
+        let label_w = w(label);
+        let mut extent = SIZE::default();
+        GetTextExtentPoint32W(d.0, label_w.as_ptr(), label_w.len() as i32 - 1, &mut extent);
+        SelectObject(d.0, prev);
+        DeleteObject(f);
+        let icon_width = font + 4;
+        let group = icon_width + 9 + extent.cx;
+        let bx = button[0] + (button[2] - group) / 2;
         d.glyph(
-            [button[0] + 14, base, btn * 3 / 4, btn],
+            [bx, base, icon_width, btn],
             if series { 0xe8fd } else { 0xe768 },
             font,
             BG,
         );
         d.label(
-            [button[0] + btn, base, button[2] - btn - 17, btn],
-            if series {
-                "Episodes"
-            } else if pos(v) > 0 {
-                "Resume"
-            } else {
-                "Play"
-            },
+            [bx + icon_width + 9, base, extent.cx + 3, btn],
+            label,
             font + 1,
             BG,
             true,
-            true,
+            false,
         );
         self.hits.push((
             button,
@@ -1766,6 +2075,24 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Act::Now(v.clone())
             },
         ));
+        let info = [left + button[2] + 10, base, btn * 2 + 32, btn];
+        let info_hot = inside(info, self.mouse);
+        d.panel(info, if info_hot { 0x344251 } else { 0x1b2431 }, btn);
+        d.glyph(
+            [info[0] + 10, base, 26, btn],
+            0xe946,
+            font,
+            if info_hot { accent() } else { FG },
+        );
+        d.label(
+            [info[0] + 39, base, info[2] - 47, btn],
+            "More info",
+            font,
+            FG,
+            true,
+            true,
+        );
+        self.hits.push((info, Act::Info(v.clone())));
         if self.spotlight.is_some()
             && (!self.hub.hidden || self.preview.failed || self.preview.paused)
         {
@@ -1817,12 +2144,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         if count > 1 {
             for (i, icon) in [(0, 0xe76b), (1, 0xe76c)] {
-                let r = [
-                    if i == 0 { x + 1 } else { x + a - 49 },
-                    y + b / 2 - 39,
-                    48,
-                    78,
-                ];
+                let r = [x + a - pad - 96 + i * 48, y + b / 2 - 39, 48, 78];
                 d.glyph(
                     r,
                     icon,

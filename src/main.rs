@@ -11,6 +11,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
+mod diagnostics;
 mod player;
 mod server;
 use server::*;
@@ -43,7 +44,9 @@ fn main() {
     if update::launch().is_some() {
         return;
     }
+    diagnostics::install();
     unsafe { window::launch() }
+    player::drain_on_exit();
 }
 mod activity;
 #[cfg(test)]

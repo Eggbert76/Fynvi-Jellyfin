@@ -261,7 +261,7 @@ pub unsafe fn launch() {
         let e = CreateWindowExW(
             0,
             w("EDIT").as_ptr(),
-            w(if i == 0 { "http://" } else { "" }).as_ptr(),
+            w("").as_ptr(),
             WS_CHILD
                 | WS_TABSTOP
                 | ES_AUTOHSCROLL as u32
@@ -279,6 +279,13 @@ pub unsafe fn launch() {
         SendMessageW(e, 0x00c5, 1024, 0);
         e
     });
+    for (edit, label) in edits[..3].iter().zip([
+        "Server address (HTTPS by default)",
+        "Jellyfin username",
+        "Jellyfin password",
+    ]) {
+        SendMessageW(*edit, 0x1501, 1, w(label).as_ptr() as _);
+    }
     SendMessageW(
         edits[3],
         0x1501,
@@ -312,6 +319,8 @@ pub unsafe fn launch() {
         scroll: 0,
         limit: 0,
         busy: false,
+        load_cancel: None,
+        key_focus: None,
         status: String::new(),
         mouse: (-1, -1),
         hits: vec![],
@@ -321,7 +330,8 @@ pub unsafe fn launch() {
         sky: Image::dusk(),
     };
     if !cfg!(test) {
-        if let Some(api) = session::load() {
+        if let Some(mut api) = session::load() {
+            api.proxy = u.hub.config["system_proxy"] == true;
             u.api = Some(api);
             u.action(Act::Go(Page::Home));
         }
@@ -346,7 +356,8 @@ pub unsafe fn launch() {
     } else {
         PostMessageW(h, WM_APP, 0, 0);
     }
-    SetTimer(h, 1, 10, None);
+    let mut timer_ms = 10;
+    SetTimer(h, 1, timer_ms, None);
 
     let mut m = MSG::default();
 
@@ -455,11 +466,9 @@ pub unsafe fn launch() {
                 let mut rc = RECT::default();
                 GetClientRect(h, &mut rc);
                 if IsIconic(h) == 0
-                    && !u
-                        .web_home
+                    && u.web_home
                         .as_mut()
-                        .unwrap()
-                        .tick([0, 46, rc.right, rc.bottom - 46])
+                        .is_some_and(|web| !web.tick([0, 46, rc.right, rc.bottom - 46]))
                 {
                     u.web_home = None;
                     u.activity.dashboard = false;
@@ -473,7 +482,8 @@ pub unsafe fn launch() {
             WM_APP if m.hwnd == h => {}
             WM_TIMER if m.hwnd == h => {
                 draw = u.poll();
-                if !u.activity.open
+                if IsIconic(h) == 0
+                    && !u.activity.open
                     && u.deck.is_none()
                     && u.hub.pending.is_none()
                     && u.hub.ctx.popup.is_none()
@@ -586,6 +596,7 @@ pub unsafe fn launch() {
                     if idx.is_some() { IDC_HAND } else { IDC_ARROW },
                 ));
                 if m.message == WM_LBUTTONUP {
+                    u.key_focus = None;
                     if GetFocus() == edits[3] {
                         SetFocus(h);
                         draw = true;
@@ -600,6 +611,14 @@ pub unsafe fn launch() {
             }
             WM_MOUSEWHEEL if u.activity.open => {
                 u.activity.shift(-((m.wParam >> 16) as i16).signum() as i32);
+            }
+            WM_KEYDOWN if m.wParam == 9 => {
+                u.focus_step(h, GetKeyState(16) < 0);
+            }
+            WM_KEYDOWN
+                if matches!(m.wParam, 13 | 32) && GetFocus() == h && u.key_focus.is_some() =>
+            {
+                u.activate_focus();
             }
             WM_KEYDOWN if u.activity.open => match m.wParam {
                 27 => u.action(Act::Back),
@@ -637,14 +656,6 @@ pub unsafe fn launch() {
             WM_KEYDOWN if !u.hub.editing.is_empty() && matches!(m.wParam, 13 | 27) => {
                 u.action(Act::EditDone(m.wParam == 13))
             }
-            WM_KEYDOWN if m.wParam == 9 => {
-                if u.api.is_some() && !u.settings && u.detail.is_none() {
-                    u.action(Act::Focus);
-                } else {
-                    let i = edits.iter().position(|&e| e == GetFocus()).unwrap_or(2);
-                    SetFocus(edits[(i + if GetKeyState(16) < 0 { 2 } else { 1 }) % 3]);
-                }
-            }
             WM_KEYDOWN if m.wParam == 13 && !u.settings => {
                 if u.hub.pending.is_some() {
                     u.action(Act::PlayNext)
@@ -679,6 +690,29 @@ pub unsafe fn launch() {
                 continue;
             }
         }
+        if IsWindow(h) != 0 {
+            // Keep animations and playback responsive, but reduce idle wakeups.
+            let ui = &guard.ui;
+            let fast = ui.deck.is_some()
+                || ui.scrolling()
+                || ui.hub.fx.startup.is_some()
+                || ui.hub.fx.transition.is_some()
+                || (ui.preview.selected() && !ui.preview.paused)
+                || ui.hub.fx.inline.selected();
+            let desired = if IsIconic(h) != 0 {
+                100
+            } else if fast {
+                10
+            } else if ui.busy {
+                33
+            } else {
+                50
+            };
+            if timer_ms != desired {
+                timer_ms = desired;
+                SetTimer(h, 1, timer_ms, None);
+            }
+        }
         drop(guard);
         if banner && !draw {
             state.borrow_mut().redraw_banner(h);
@@ -699,7 +733,7 @@ pub unsafe fn launch() {
             {
                 first = false;
                 SetFocus(edits[0]);
-                SendMessageW(edits[0], 0xb1, 7, 7);
+                SendMessageW(edits[0], 0xb1, 0, -1);
             }
         }
     }
@@ -839,6 +873,7 @@ impl View {
                 u.navigation(&brush, a, &Page::Home);
             }
             u.hits.truncate(n);
+            u.draw_focus(&Brush(self.buffer.dc), a, self.buffer.rendered.1);
             caption(h, self.buffer.dc, a);
             if self.gpu(h) {
                 return;
@@ -885,6 +920,7 @@ impl View {
                     u.preview.clear()
                 }
             }
+            u.draw_focus(&Brush(buf.dc), w, height);
             caption(h, buf.dc, w);
             buf.rendered = (w, height);
         }

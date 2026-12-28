@@ -220,8 +220,35 @@ fn window_render() {
 }
 pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     assert!(!h.is_null() && a >= 880 && b >= 500);
-    assert_eq!(u.hits.len(), 1);
-    assert_eq!(read(u.edits[0]), "http://");
+    assert_eq!(u.hits.len(), 3);
+    assert_eq!(read(u.edits[0]), "");
+    // Cancellation must not let a late Home response repopulate the UI.
+    u.api = Some(Api {
+        base: "https://fixture.invalid".into(),
+        ..Default::default()
+    });
+    u.stack.push((Page::Home, 0));
+    let (g, cancel) = u.begin_load();
+    u.action(Act::Back);
+    assert!(!u.busy && cancel.load(std::sync::atomic::Ordering::Acquire));
+    u.tx.send(Msg::Data(
+        g,
+        Ok(vec![("stale".into(), vec![json!({"Name":"stale"})])]),
+    ))
+    .unwrap();
+    u.poll();
+    assert!(u.sections.is_empty());
+    u.api
+        .as_ref()
+        .unwrap()
+        .expired
+        .store(true, std::sync::atomic::Ordering::Release);
+    u.poll();
+    assert!(u.api.is_none());
+    assert_eq!(read(u.edits[0]), "https://fixture.invalid");
+    assert_eq!(u.status, SESSION_EXPIRED);
+    u.status.clear();
+    SetWindowTextW(u.edits[0], w("").as_ptr());
 
     let dc = GetDC(h);
     let mem = CreateCompatibleDC(dc);
@@ -457,6 +484,12 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     );
     u.action(Act::Settings);
     u.render(&Brush(mem), 936, 552);
+    let order = u.focus_order(936, 552);
+    assert!(!order.is_empty());
+    u.key_focus = Some(order[0]);
+    u.draw_focus(&Brush(mem), 936, 552);
+    assert!(u.key_focus.is_some());
+    u.key_focus = None;
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Logout)));
     assert_eq!(
         u.hits

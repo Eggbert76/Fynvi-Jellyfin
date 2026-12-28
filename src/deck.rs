@@ -8,6 +8,7 @@ pub struct Port {
     pub wid: usize,
     pub commands: Receiver<String>,
     pub updates: Sender<Msg>,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 pub struct Deck {
     pause: pause::Pause,
@@ -15,6 +16,7 @@ pub struct Deck {
     pub controls: Controls,
     pub host: HWND,
     pub tx: Sender<String>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub pos: i64,
     pub duration: i64,
     pub paused: bool,
@@ -69,6 +71,7 @@ impl Deck {
         }
         SetFocus(parent);
         let (tx, commands) = channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let name = if txt(v, "SeriesName").is_empty() {
             txt(v, "Name").to_string()
         } else {
@@ -81,6 +84,7 @@ impl Deck {
                 console: Console::default(),
                 host,
                 tx,
+                cancel: cancel.clone(),
                 pos: start,
                 duration: num(v, "RunTimeTicks"),
                 paused: false,
@@ -102,6 +106,7 @@ impl Deck {
                 wid: host as usize,
                 commands,
                 updates,
+                cancel,
             },
         ))
     }
@@ -214,6 +219,10 @@ impl Deck {
             65 => "cycle audio",
             _ => return,
         };
+        if cmd == "stop" {
+            self.cancel
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let _ = self.tx.send(cmd.into());
     }
     pub unsafe fn point(&mut self, p: (i32, i32)) -> bool {

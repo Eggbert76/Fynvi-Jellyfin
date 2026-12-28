@@ -41,16 +41,20 @@ Screenshots use fictional demonstration data and original placeholder artwork. N
 
 The installer is not Authenticode-signed, so Windows may show a publisher or reputation warning. Luma prefers Direct Play, then negotiates remux or HLS transcoding with Jellyfin when necessary. Transcoding availability depends on server settings. Some subtitle formats and HDR configurations may require additional work.
 
+## Reliability and privacy
+
+Version 2.3 adds cancellable navigation, expired-session recovery, connection testing, bracketed IPv6 support, keyboard focus navigation and bounded playback reporting. Bare server names default to HTTPS; use explicit HTTP for a trusted local server. The optional Windows proxy setting applies to Jellyfin API requests. Playback uses its own network engine. Diagnostic logs are local, allowlisted and exported only on request. Full screen-reader support remains planned.
+
 ## Building from source
 
 Install stable Rust targeting x86_64-pc-windows-msvc, Visual Studio C++ Build Tools and the Windows SDK.
 
 From PowerShell:
 
-    cargo build --release --locked
+    .\build-release.ps1
     .\installer.ps1
 
-The packaging script uses the pinned Inno Setup compiler in portable mode inside `target`. Install the resulting EXE from `outputs` before launching the app. Inno Setup's compiler is a separate tool with its own licence; this project uses it for non-commercial development.
+The release build remaps local source paths and checks the executable before packaging. The packaging script uses the pinned Inno Setup compiler in portable mode inside `target`. Install the resulting EXE from `outputs` before launching the app. Inno Setup's compiler is a separate tool with its own licence; this project uses it for non-commercial development.
 
 On a Windows desktop, provision the pinned runtimes and run tests:
 

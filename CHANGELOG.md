@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.0 - Foundations
+
+- Responsive navigation and cancellation during slow server requests; outdated results can no longer replace the current page.
+- Clear expired-session recovery, connection testing and actionable retry states.
+- Bounded playback progress reporting with final stop reporting and a warning when syncing fails.
+- HTTPS by default for bare addresses, explicit HTTP, IPv6 and additional hostname support; optional Windows system proxy for Jellyfin API requests.
+- Keyboard focus and navigation improvements, with lower idle and minimised render timer frequency.
+- Aligned home hero content, a centred primary action, labelled More info and clearer finish-time wording.
+- Local, opt-in diagnostic export using allowlisted event codes without account, media or endpoint details.
+- Release builds remap local build paths and installer packaging checks the executable for embedded local paths.
+
 ## 2.2.1 - Window frame maintenance
 
 - Restore the custom Luma frame reliably after playback and prevent legacy non-client painting while browsing or editing settings.
