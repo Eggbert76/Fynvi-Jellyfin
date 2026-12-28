@@ -786,7 +786,7 @@ impl Deck {
         let pt = (self.pointer.0 - x, self.pointer.1 - top);
         d.panel([0, 0, a, BAR], style::palette().1, 0);
         style::glass(&d, [0, 0, a, BAR], 40, false);
-        d.wash([18, 2, a - 36, 26], 0x18ffffff, 0x00ffffff, true);
+
         let duration = self.duration.max(1);
         let seeking = self.console.drag == 2;
         let hovering = seeking || inside(l.seek, pt);
@@ -997,7 +997,7 @@ impl Deck {
                     let base = if style::opaque() {
                         255
                     } else {
-                        175 + 48 * y as u32 / BAR as u32
+                        148 + 57 * y as u32 / BAR as u32
                     };
                     for (x, pixel) in self
                         .console
@@ -1036,7 +1036,7 @@ impl Deck {
                         let peak = (c & 255).max(c >> 8 & 255).max(c >> 16 & 255);
                         let alpha = (base + peak.saturating_sub(66) * 2).min(255);
                         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                        let grain = if peak < 84 { seed >> 30 } else { 0 };
+                        let grain = if peak < 84 { seed >> 31 } else { 0 };
                         let channel = |n: u32| ((((c >> n) & 255) + grain) * alpha + 127) / 255;
                         *pixel = alpha << 24 | channel(16) << 16 | channel(8) << 8 | channel(0);
                     }

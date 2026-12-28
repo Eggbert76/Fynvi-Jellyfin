@@ -245,12 +245,16 @@ impl NativeRenderer {
                             DWRITE_MEASURING_MODE_NATURAL,
                         );
                     }
-                    Command::Gradient {
-                        rect: r,
-                        from,
-                        to,
-                        vertical,
+                    Command::Glass {
+                        rect: r, from, to, ..
+                    }
+                    | Command::Gradient {
+                        rect: r, from, to, ..
                     } => {
+                        let vertical = matches!(
+                            cmd,
+                            Command::Glass { .. } | Command::Gradient { vertical: true, .. }
+                        );
                         let r = rect(*r);
                         let stops = self.target.CreateGradientStopCollection(
                             &[
@@ -269,12 +273,23 @@ impl NativeRenderer {
                         let mut props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
                         props.startPoint.X = r.left;
                         props.startPoint.Y = r.top;
-                        props.endPoint.X = if *vertical { r.left } else { r.right };
-                        props.endPoint.Y = if *vertical { r.bottom } else { r.top };
+                        props.endPoint.X = if vertical { r.left } else { r.right };
+                        props.endPoint.Y = if vertical { r.bottom } else { r.top };
                         let gradient = self
                             .target
                             .CreateLinearGradientBrush(&props, None, &stops)?;
-                        self.target.FillRectangle(&r, &gradient);
+                        if let Command::Glass { radius, .. } = cmd {
+                            self.target.FillRoundedRectangle(
+                                &D2D1_ROUNDED_RECT {
+                                    rect: r,
+                                    radiusX: *radius,
+                                    radiusY: *radius,
+                                },
+                                &gradient,
+                            );
+                        } else {
+                            self.target.FillRectangle(&r, &gradient);
+                        }
                     }
                     Command::PushClip(r) => {
                         self.target

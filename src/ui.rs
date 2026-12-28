@@ -1987,16 +1987,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             brand + 145
         };
-        // One restrained material, not a large capsule covering the artwork.
-        d.soft_panel(
-            [left - 4, 17, navwidth + 16, 42],
-            (if style::opaque() {
-                0xff000000
-            } else {
-                0x89000000
-            }) | style::palette().2,
-            34,
-        );
+        style::frost(d, [left - 4, 17, navwidth + 16, 42], 42);
         for (i, (name, act)) in [
             ("Home", Act::Go(Page::Home)),
             ("Movies", browse("Movies", "Movie")),
@@ -2024,7 +2015,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     && self.detail.is_none());
             let hot = inside(r, self.mouse);
             if active {
-                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x27000000 | FG, 30);
+                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x31000000 | FG, 30);
                 d.soft_panel([x + r[2] / 2 - 8, 53, 16, 2], 0xff000000 | accent(), 2);
             } else if hot {
                 d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x16000000 | FG, 30);
@@ -2071,7 +2062,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         self.icon_button(d, [right - 94, 19, 38, 38], 0xe716, Act::ActivityPopover);
         if self.detail.is_none() && !self.settings {
             let (sx, sw) = search_rect(width, pad);
-            style::glass(d, [sx, 19, sw, 38], 34, false);
+            style::frost(d, [sx, 19, sw, 38], 38);
             d.glyph([sx + 2, 19, 43, 38], 0xe721, 17, DIM);
             if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
                 d.label(

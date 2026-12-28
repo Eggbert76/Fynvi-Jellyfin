@@ -16,7 +16,7 @@ impl Category {
         (Self::Playback, "Playback", 0xe768),
         (Self::Integrations, "Integrations", 0xe943),
         (Self::Server, "Connection", 0xe968),
-        (Self::Updates, "Updates & support", 0xe895),
+        (Self::Updates, "Updates & help", 0xe895),
     ];
 }
 #[derive(Default)]
@@ -438,27 +438,32 @@ impl Ui {
                 for (i, (name, c)) in colours.into_iter().enumerate() {
                     let r = [ax + i as i32 * step, y, step - 8, tile_h];
                     let selected = accent() == c;
-                    d.panel(r, if selected { c } else { border() }, 16);
-                    d.panel(
-                        [r[0] + 2, y + 2, r[2] - 4, tile_h - 4],
-                        if inside(r, self.mouse) {
-                            hot()
-                        } else {
-                            surface()
-                        },
-                        14,
-                    );
-                    let dot = if spacious { 30 } else { 20 };
-                    d.soft_panel(
-                        [
-                            r[0] + r[2] / 2 - dot / 2,
-                            y + if spacious { 17 } else { 10 },
-                            dot,
-                            dot,
-                        ],
-                        0xff000000 | c,
-                        dot,
-                    );
+                    let dot = if spacious { 35 } else { 24 };
+                    let cx = r[0] + r[2] / 2;
+                    let cy = y + if spacious { 32 } else { 19 };
+                    if selected || inside(r, self.mouse) {
+                        let radius = dot + 10;
+                        d.soft_panel(
+                            [cx - radius / 2, cy - radius / 2, radius, radius],
+                            if selected {
+                                0xff000000 | c
+                            } else {
+                                0xff000000 | hot()
+                            },
+                            radius,
+                        );
+                        let inner = radius - 4;
+                        d.soft_panel(
+                            [cx - inner / 2, cy - inner / 2, inner, inner],
+                            0xff000000 | style::palette().1,
+                            inner,
+                        );
+                    }
+                    let circle = [cx - dot / 2, cy - dot / 2, dot, dot];
+                    d.soft_panel(circle, 0xff000000 | c, dot);
+                    if selected {
+                        d.glyph(circle, 0xe73e, if spacious { 17 } else { 13 }, 0x10121a);
+                    }
                     d.label(
                         [
                             r[0],

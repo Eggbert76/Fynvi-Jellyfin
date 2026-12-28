@@ -14,57 +14,7 @@ pub fn opaque() -> bool {
     OPAQUE.get()
 }
 pub const GLASS_CORNER: i32 = 30;
-/// Smoked, light-catching material with an opaque accessibility fallback.
-pub unsafe fn glass(d: &Brush, [x, y, w, h]: Box4, corner: i32, hot: bool) {
-    if w < 4 || h < 4 {
-        return;
-    }
-    let tone = mix(palette().2, accent(), if hot { 20 } else { 5 });
-    let rim = mix(tone, FG, if hot { 32 } else { 19 });
-    d.soft_panel(
-        [x, y, w, h],
-        (if opaque() { 0xff000000 } else { 0xb6000000 }) | rim,
-        corner,
-    );
-    d.soft_panel(
-        [x + 1, y + 1, w - 2, h - 2],
-        (if opaque() { 0xff000000 } else { 0xdf000000 }) | tone,
-        (corner - 2).max(2),
-    );
-    d.soft_panel(
-        [x + corner / 2, y + 2, (w - corner).max(1), 1],
-        0x35ffffff,
-        1,
-    );
-}
-/// Frost large overlays over the already-composited library. The mpv child
-/// cannot be sampled here: playback uses its separate premultiplied overlay.
-pub unsafe fn frost(d: &Brush, [x, y, w, h]: Box4, corner: i32) {
-    if !opaque() && !d.0.is_null() && w > 8 && h > 8 && w <= 900 && h <= 800 {
-        let mem = CreateCompatibleDC(d.0);
-        let (sw, sh) = ((w / 14).max(1), (h / 14).max(1));
-        if !mem.is_null() {
-            let bmp = CreateCompatibleBitmap(d.0, sw, sh);
-            if !bmp.is_null() {
-                let prev = SelectObject(mem, bmp);
-                SetStretchBltMode(mem, HALFTONE);
-                if StretchBlt(mem, 0, 0, sw, sh, d.0, x, y, w, h, SRCCOPY) != 0 {
-                    let saved = SaveDC(d.0);
-                    let clip = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, corner, corner);
-                    ExtSelectClipRgn(d.0, clip, RGN_AND);
-                    SetStretchBltMode(d.0, HALFTONE);
-                    StretchBlt(d.0, x, y, w, h, mem, 0, 0, sw, sh, SRCCOPY);
-                    RestoreDC(d.0, saved);
-                    DeleteObject(clip);
-                }
-                SelectObject(mem, prev);
-                DeleteObject(bmp);
-            }
-            DeleteDC(mem);
-        }
-    }
-    glass(d, [x, y, w, h], corner, false);
-}
+pub use crate::glass::{frost, glass};
 pub fn reduced() -> bool {
     REDUCE.get()
 }
@@ -217,14 +167,24 @@ pub unsafe fn themes(u: &mut Ui, d: &Brush, x: i32, y: i32, w: i32, h: i32) {
             18,
         );
         d.panel([l + 2, y + 2, step - 12, h - 4], bg, 16);
-        d.wash(
-            [l + 10, y + 10, step - 28, if h >= 100 { 40 } else { 9 }],
-            0xff000000 | a,
-            0xff000000 | b,
-            false,
+        let preview = [l + 6, y + 6, step - 20, h - 38];
+        crate::glass::gradient(
+            d,
+            preview,
+            12,
+            0xff000000 | mix(bg, b, 70),
+            0xff000000 | mix(bg, a, 24),
         );
+        let [px, py, pw, ph] = preview;
+        d.soft_panel([px + 6, py + 6, pw / 3, 4], 0xe0ffffff, 4);
+        d.soft_panel([px + 6, py + ph - 10, pw / 4, 5], 0xff000000 | a, 5);
+        if active {
+            let mark = [px + pw - 22, py + 4, 18, 18];
+            d.soft_panel(mark, 0xff000000 | a, 18);
+            d.glyph(mark, 0xe73e, 11, bg);
+        }
         d.label(
-            [l, y + if h >= 100 { 60 } else { 21 }, step - 8, 30],
+            [l, y + h - 32, step - 8, 30],
             name,
             if h >= 100 { 20 } else { 15 },
             if active { a } else { FG },

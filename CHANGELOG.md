@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-alpha.4 - Glass Engine
+
+- Navigation, search and library popovers sample the underlying frame through a reusable, downsampled two-pass blur. Reduced transparency skips sampling and uses solid controls.
+- Settings uses Direct2D rounded gradients where available, theme previews and circular colour swatches with selection marks.
+- The floating playback console uses a lighter translucent gradient over the separate video surface. The mini-player timeline stays clear.
+
 ## 3.0.0-alpha.3.2 - Mini-player refinement
 
 - Remove the glass panel behind the mini-player timeline, keeping the controls and subtle video scrim.

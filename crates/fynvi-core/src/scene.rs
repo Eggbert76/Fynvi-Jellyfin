@@ -12,6 +12,12 @@ pub fn intersect(a: Rect, b: Rect) -> Option<Rect> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    Glass {
+        rect: Rect,
+        radius: f32,
+        from: u32,
+        to: u32,
+    },
     Fill {
         rect: Rect,
         argb: u32,
@@ -66,7 +72,8 @@ impl Scene {
                     self.commands.push(cmd);
                 }
             }
-            Command::Fill { rect, .. }
+            Command::Glass { rect, .. }
+            | Command::Fill { rect, .. }
             | Command::Text { rect, .. }
             | Command::Gradient { rect, .. } => {
                 if self.visible(rect) {

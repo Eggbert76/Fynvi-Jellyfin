@@ -19,6 +19,7 @@ fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 use fynvi_core::{num, txt, Page, Res, Section};
+mod glass;
 mod paint;
 mod settings;
 mod style;
