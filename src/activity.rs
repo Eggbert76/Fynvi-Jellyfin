@@ -402,7 +402,7 @@ impl Ui {
 #[test]
 fn sessions_filter_and_progress() {
     let sessions = json!([
-        {"UserId":"me","UserName":"Viewer","Client":"Luma","DeviceName":"PC","PlayState":{"PositionTicks":600000000,"PlayMethod":"DirectPlay"},"NowPlayingItem":{"Name":"Pilot","SeriesName":"A Series","Type":"Episode","IndexNumber":1,"ParentIndexNumber":2,"RunTimeTicks":1200000000i64}},
+        {"UserId":"me","UserName":"Viewer","Client":"Fynvi","DeviceName":"PC","PlayState":{"PositionTicks":600000000,"PlayMethod":"DirectPlay"},"NowPlayingItem":{"Name":"Pilot","SeriesName":"A Series","Type":"Episode","IndexNumber":1,"ParentIndexNumber":2,"RunTimeTicks":1200000000i64}},
         {"UserId":"other","UserName":"Another","PlayState":{"IsPaused":true,"PlayMethod":"Transcode"},"NowPlayingItem":{"Name":"Film"}},
         {"UserId":"me","UserName":"Viewer","NowPlayingItem":null}
     ]);

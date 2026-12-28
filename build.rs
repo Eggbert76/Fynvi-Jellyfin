@@ -26,18 +26,22 @@ fn main() {
             } else {
                 0
             };
-            for (i, t) in [0xff68ead1, 0xff83bdfb, 0xffa28aff].iter().enumerate() {
-                if (x - 17 - i as i32 * 15).pow(2) + (y - y.clamp(15 + 9 * i as i32, 48)).pow(2)
-                    <= 25
-                {
-                    c = *t
+            for (left, top, right, bottom, color) in [
+                (18, 17, 24, 47, 0xff68ead1),
+                (30, 17, 48, 23, 0xff83bdfb),
+                (30, 30, 41, 36, 0xffa28aff),
+            ] {
+                let dx = x - x.clamp(left, right);
+                let dy = y - y.clamp(top, bottom);
+                if dx * dx + dy * dy <= 9 {
+                    c = color;
                 }
             }
             ico.extend(c.to_le_bytes());
         }
     }
     ico.resize(ico.len() + 512, 0);
-    fs::write(out.join("luma.ico"), ico).unwrap();
+    fs::write(out.join("fynvi.ico"), ico).unwrap();
     // Windows requires a compatibility manifest for layered child windows.
     fs::write(
         out.join("glass.manifest"),
@@ -50,22 +54,22 @@ fn main() {
     .unwrap();
     println!("cargo:rustc-link-arg=/MANIFEST:NO");
     fs::write(
-        out.join("luma.rc"),
-        r#"1 ICON "luma.ico"
+        out.join("fynvi.rc"),
+        r#"1 ICON "fynvi.ico"
 1 24 "glass.manifest"
 1 VERSIONINFO
-FILEVERSION 2,4,0,0
-PRODUCTVERSION 2,4,0,0
+FILEVERSION 2,5,0,0
+PRODUCTVERSION 2,5,0,0
 FILETYPE 1
 BEGIN
 BLOCK "StringFileInfo"
 BEGIN
 BLOCK "080904b0"
 BEGIN
-VALUE "ProductName", "Luma\0"
-VALUE "FileDescription", "Luma for Jellyfin\0"
-VALUE "FileVersion", "2.4.0\0"
-VALUE "ProductVersion", "2.4.0\0"
+VALUE "ProductName", "Fynvi\0"
+VALUE "FileDescription", "Fynvi for Jellyfin\0"
+VALUE "FileVersion", "2.5.0\0"
+VALUE "ProductVersion", "2.5.0\0"
 END
 END
 BLOCK "VarFileInfo"
@@ -86,9 +90,9 @@ END"#,
     let rc = paths.pop().unwrap_or("rc.exe".into());
     assert!(Command::new(rc)
         .current_dir(&out)
-        .args(["/nologo", "luma.rc"])
+        .args(["/nologo", "fynvi.rc"])
         .status()
         .unwrap()
         .success());
-    println!("cargo:rustc-link-arg={}", out.join("luma.res").display());
+    println!("cargo:rustc-link-arg={}", out.join("fynvi.res").display());
 }

@@ -36,7 +36,7 @@ pub struct Deck {
     pointer: (i32, i32),
     pub docked: bool,
     dock_rect: Box4,
-    header: overlay::Pane,
+    header: overlay::FloatingHeader,
     dock_controls: overlay::Pane,
     header_alpha: u8,
     series_title: String,

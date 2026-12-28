@@ -6,9 +6,9 @@ $prefixes = @($env:USERPROFILE, $env:CARGO_HOME, $env:RUSTUP_HOME, $PSScriptRoot
 $flags = @()
 foreach ($prefix in $prefixes) {
     $absolute = [IO.Path]::GetFullPath($prefix)
-    $flags += "--remap-path-prefix=$absolute=/luma-build"
+    $flags += "--remap-path-prefix=$absolute=/fynvi-build"
     $slash = $absolute.Replace('\','/')
-    if ($slash -ne $absolute) { $flags += "--remap-path-prefix=$slash=/luma-build" }
+    if ($slash -ne $absolute) { $flags += "--remap-path-prefix=$slash=/fynvi-build" }
 }
 $flags += '-C','debuginfo=0','-C','strip=debuginfo'
 try {

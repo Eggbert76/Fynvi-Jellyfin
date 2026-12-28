@@ -108,7 +108,7 @@ pub fn presence(id: &str, name: String) -> Option<Sender<bool>> {
         let mut nonce = 0;
         loop {
             nonce += 1;
-            let activity=paused.map(|v|json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if v{"Paused"}else{"Watching on Luma"}}));
+            let activity=paused.map(|v|json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if v{"Paused"}else{"Watching on Fynvi"}}));
             if rpc(1,json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()})).is_err()||paused.is_none(){break}
             paused = rx.recv().ok();
         }

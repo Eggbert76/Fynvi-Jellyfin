@@ -51,7 +51,7 @@ impl Pause {
             return;
         }
         if self.layer.is_null() {
-            let name = w("LumaPause");
+            let name = w("FynviPause");
             let instance = GetModuleHandleW(null());
             RegisterClassW(&WNDCLASSW {
                 hInstance: instance,

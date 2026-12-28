@@ -5,8 +5,36 @@ use std::{
     path::PathBuf,
     time::Instant,
 };
+// Existing Luma installations retain their profile in place. In particular,
+// WebView2 cookies and DPAPI session bytes must remain under the same user.
+fn select_root(base: &std::path::Path, exists: impl Fn(&std::path::Path) -> bool) -> PathBuf {
+    let current = base.join("Fynvi");
+    let previous = base.join("Luma");
+    if exists(&current) || !exists(&previous) {
+        current
+    } else {
+        previous
+    }
+}
 pub fn root() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Luma")
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        select_root(
+            &PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()),
+            |p| p.is_dir(),
+        )
+    })
+    .clone()
+}
+#[test]
+fn rebrand_profile_root() {
+    let base = std::path::Path::new("profiles");
+    assert_eq!(select_root(base, |_| false), base.join("Fynvi"));
+    assert_eq!(
+        select_root(base, |p| p.ends_with("Luma")),
+        base.join("Luma")
+    );
+    assert_eq!(select_root(base, |_| true), base.join("Fynvi"));
 }
 pub fn key(a: &Api) -> String {
     hash(&(a.base.as_str(), a.user.as_str()))

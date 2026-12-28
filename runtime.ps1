@@ -4,7 +4,10 @@ $ProgressPreference = 'SilentlyContinue'
 # Do not inherit PowerShell 7 module directories into Windows PowerShell 5.1.
 $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules')
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$root = Join-Path $env:LOCALAPPDATA 'Luma\Runtime'
+$profile = Join-Path $env:LOCALAPPDATA 'Fynvi'
+$legacy = Join-Path $env:LOCALAPPDATA 'Luma'
+if (!(Test-Path -LiteralPath $profile) -and (Test-Path -LiteralPath $legacy)) { $profile = $legacy }
+$root = Join-Path $profile 'Runtime'
 $mpv = Join-Path $root 'mpv-afd386480c'
 $web = Join-Path $root 'webview2-1.0.2903.40'
 $mpvHash = '0CDEA144D82472C0FA7B74E6184D30CBEA123D2BCAD9F4F8DEC9BDED4FCCB62A'

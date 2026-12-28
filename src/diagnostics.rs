@@ -44,7 +44,7 @@ pub fn install() {
 }
 fn format_report(codes: &[&str], crash: bool) -> String {
     let mut s = format!(
-        "Luma {} privacy-safe diagnostics\nPlatform: Windows\nPrevious crash marker: {}\n",
+        "Fynvi {} privacy-safe diagnostics\nPlatform: Windows\nPrevious crash marker: {}\n",
         env!("CARGO_PKG_VERSION"),
         if crash { "present" } else { "none" }
     );
@@ -71,7 +71,7 @@ pub fn export() -> std::io::Result<PathBuf> {
         .map(|q| q.iter().copied().collect())
         .unwrap_or_default();
     let report = format_report(&codes, dir.join("crash.marker").is_file());
-    let path = dir.join("Luma-diagnostics.txt");
+    let path = dir.join("Fynvi-diagnostics.txt");
     fs::write(&path, report)?;
     Ok(path)
 }

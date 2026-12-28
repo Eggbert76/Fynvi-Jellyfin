@@ -1,9 +1,9 @@
-Luma — third-party notices
+Fynvi — third-party notices
 The following notices are from the locked Rust dependency graph.
-For dependencies offering MIT as an alternative, Luma preserves their MIT notices.
+For dependencies offering MIT as an alternative, Fynvi preserves their MIT notices.
 Additional mandatory notices and licenses are included as applicable.
-No libmpv or WebView2 runtime is distributed with Luma.
-Luma 2.1 retrieves libmpv from https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210 (mpv and FFmpeg source/build links are maintained upstream) and WebView2 from Microsoft's NuGet and Evergreen distribution channels. These downloads are separate from the Luma setup executable and governed by their respective publisher terms. See installer.iss for exact versions and checksums. Setup is built using Inno Setup, https://jrsoftware.org/inno-setup, under its separate compiler and installer terms.
+No libmpv or WebView2 runtime is distributed with Fynvi.
+Fynvi retrieves libmpv from https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210 (mpv and FFmpeg source/build links are maintained upstream) and WebView2 from Microsoft's NuGet and Evergreen distribution channels. These downloads are separate from the Fynvi setup executable and governed by their respective publisher terms. See installer.iss for exact versions and checksums. Setup is built using Inno Setup, https://jrsoftware.org/inno-setup, under its separate compiler and installer terms.
 
 ========================================================================
 itoa 1.0.19

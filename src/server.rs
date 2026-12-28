@@ -179,7 +179,7 @@ impl Api {
     }
     pub fn auth(&self) -> String {
         format!(
-            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="{}", Token="{}""#,
+            r#"MediaBrowser Client="Fynvi", Device="Windows", DeviceId="{}", Version="{}", Token="{}""#,
             self.device,
             env!("CARGO_PKG_VERSION"),
             self.token
@@ -214,7 +214,7 @@ impl Api {
         unsafe {
             let (host, port, prefix, ssl) = parse(&self.base)?;
             let s = handle(WinHttpOpen(
-                w(concat!("Luma/", env!("CARGO_PKG_VERSION"))).as_ptr(),
+                w(concat!("Fynvi/", env!("CARGO_PKG_VERSION"))).as_ptr(),
                 if auth && !self.proxy {
                     WINHTTP_ACCESS_TYPE_NO_PROXY
                 } else {
@@ -347,7 +347,7 @@ impl Api {
             base: normalize(&base)?,
             proxy,
             device: format!(
-                "luma-{:x}",
+                "fynvi-{:x}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()

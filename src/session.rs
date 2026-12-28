@@ -2,11 +2,8 @@ use super::*;
 use std::{fs, path::PathBuf};
 use windows_sys::Win32::Security::Cryptography::*;
 fn path() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("Luma")
-            .join("session.bin"),
-    )
+    std::env::var_os("LOCALAPPDATA")?;
+    Some(hub::root().join("session.bin"))
 }
 fn protect(mut bytes: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
     unsafe {

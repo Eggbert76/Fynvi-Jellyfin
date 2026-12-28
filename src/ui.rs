@@ -1126,7 +1126,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
             }
             d.glyph([8, 0, 44, 46], 0xe72b, 19, accent());
-            d.label([52, 0, 170, 46], "Back to Luma", 16, FG, true, false);
+            d.label([52, 0, 170, 46], "Back to Fynvi", 16, FG, true, false);
             d.label(
                 [width - 385, 0, 245, 46],
                 if self.activity.dashboard {
@@ -1245,7 +1245,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.label(
                 [x, y + 458, 350, 62],
                 if self.status.is_empty() {
-                    "Use HTTPS outside your trusted network. Luma remembers this session on this PC."
+                    "Use HTTPS outside your trusted network. Fynvi remembers this session on this PC."
                 } else {
                     &self.status
                 },
@@ -1327,7 +1327,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.label(
                 [x, y + 368, sw, 32],
                 &format!(
-                    "Luma {}     /     {}",
+                    "Fynvi {}     /     {}",
                     env!("CARGO_PKG_VERSION"),
                     self.api.as_ref().unwrap().base
                 ),
@@ -1844,7 +1844,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let brand = l + if back { 56 } else { 0 };
         if width >= 1120 || !back {
             d.logo(brand, 20);
-            self.hits.push(([brand, 12, 124, 54], Act::Go(Page::Home)));
+            self.hits.push(([brand, 12, 140, 54], Act::Go(Page::Home)));
         }
         let navwidth = if width >= 1800 {
             675
@@ -1858,7 +1858,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else if width < 1120 && back {
             brand
         } else {
-            brand + 137
+            brand + 145
         };
         for (i, (name, act)) in [
             ("Home", Act::Go(Page::Home)),

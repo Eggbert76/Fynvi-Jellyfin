@@ -585,7 +585,7 @@ impl Deck {
             );
         }
         if self.console.overlay.is_null() {
-            let name = w("LumaTrackPane");
+            let name = w("FynviTrackPane");
             let inst = GetModuleHandleW(null());
             RegisterClassW(&WNDCLASSW {
                 hInstance: inst,
@@ -814,7 +814,7 @@ impl Deck {
         if floating {
             if self.console.glass.is_null() {
                 let inst = GetModuleHandleW(null());
-                let name = w("LumaGlassBar");
+                let name = w("FynviGlassBar");
                 RegisterClassW(&WNDCLASSW {
                     hInstance: inst,
                     lpszClassName: name.as_ptr(),

@@ -1,18 +1,19 @@
-; Luma 2.4.0 - traditional, machine-wide Windows setup.
+; Fynvi 2.5.0 - traditional, machine-wide Windows setup.
 ; Runtime files are downloaded from their publishers during setup and never
-; bundled/rehosted by Luma. Their digests match runtime.ps1.
-#define AppVersion "2.4.0"
+; bundled/rehosted by Fynvi. Their digests match runtime.ps1.
+#define AppVersion "2.5.0"
 
 [Setup]
 AppId={{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}
-AppName=Luma
+AppName=Fynvi
 AppVersion={#AppVersion}
-AppPublisher=Luma
+AppPublisher=Fynvi
 AppPublisherURL=https://github.com/Eggbert76/Luma-Jellyfin
 AppSupportURL=https://github.com/Eggbert76/Luma-Jellyfin/issues
 AppUpdatesURL=https://github.com/Eggbert76/Luma-Jellyfin/releases/latest
-DefaultDirName={autopf}\Luma
-DefaultGroupName=Luma
+DefaultDirName={autopf}\Fynvi
+DefaultGroupName=Fynvi
+UsePreviousGroup=no
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -22,11 +23,11 @@ DisableWelcomePage=no
 DisableDirPage=no
 DisableProgramGroupPage=yes
 LicenseFile=LICENSE
-SetupIconFile=target\installer\luma.ico
-UninstallDisplayIcon={app}\Luma.exe
-UninstallDisplayName=Luma
+SetupIconFile=target\installer\fynvi.ico
+UninstallDisplayIcon={app}\Fynvi.exe
+UninstallDisplayName=Fynvi
 OutputDir=outputs
-OutputBaseFilename=Luma-{#AppVersion}-Setup
+OutputBaseFilename=Fynvi-{#AppVersion}-Setup
 Compression=lzma2/max
 SolidCompression=yes
 ArchiveExtraction=full
@@ -34,25 +35,31 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#AppVersion}.0
-VersionInfoProductName=Luma
-VersionInfoDescription=Luma Windows Setup
+VersionInfoProductName=Fynvi
+VersionInfoDescription=Fynvi Windows Setup
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "target\release\Luma.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "target\release\Fynvi.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{tmp}\mpv\libmpv-2.dll"; DestDir: "{app}"; Flags: external ignoreversion; ExternalSize: 123267584
 Source: "{tmp}\webview\runtimes\win-x64\native\WebView2Loader.dll"; DestDir: "{app}"; Flags: external ignoreversion; ExternalSize: 165968
 
+[InstallDelete]
+; The previous installation is recognised by the unchanged Inno AppId and exact installation path.
+Type: files; Name: "{app}\Luma.exe"; Check: IsLegacyUpgrade
+Type: files; Name: "{commonprograms}\Luma\Luma.lnk"; Check: IsLegacyUpgrade
+Type: files; Name: "{commondesktop}\Luma.lnk"; Check: IsLegacyUpgrade
+
 [Icons]
-Name: "{group}\Luma"; Filename: "{app}\Luma.exe"; WorkingDir: "{app}"
-Name: "{commondesktop}\Luma"; Filename: "{app}\Luma.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\Fynvi"; Filename: "{app}\Fynvi.exe"; WorkingDir: "{app}"
+Name: "{commondesktop}\Fynvi"; Filename: "{app}\Fynvi.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Luma.exe"; Description: "Launch Luma"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\Fynvi.exe"; Description: "Launch Fynvi"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const
@@ -98,6 +105,15 @@ begin
     RaiseException('Downloaded archive checksum mismatch: ' + BaseName);
 end;
 
+function IsLegacyUpgrade: Boolean;
+var PreviousName, PreviousPath: String;
+begin
+  Result := RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}_is1', 'DisplayName', PreviousName) and
+    (CompareText(PreviousName, 'Luma') = 0) and
+    RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}_is1', 'Inno Setup: App Path', PreviousPath) and
+    (CompareText(RemoveBackslashUnlessRoot(PreviousPath), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0);
+end;
+
 function InitializeSetup: Boolean;
 begin
   Result := True;
@@ -113,9 +129,9 @@ end;
 procedure InitializeWizard;
 begin
   DownloadPage := CreateDownloadPage('Downloading playback components',
-    'Luma is retrieving and checking its required runtimes. Internet access is required.', nil);
+    'Fynvi is retrieving and checking its required runtimes. Internet access is required.', nil);
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
-  InstallPage := CreateOutputMarqueeProgressPage('Preparing Luma', 'Verifying and preparing the playback engine.');
+  InstallPage := CreateOutputMarqueeProgressPage('Preparing Fynvi', 'Verifying and preparing the playback engine.');
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
@@ -123,7 +139,7 @@ function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoType
 begin
   Result := MemoDirInfo + NewLine + NewLine + MemoTasksInfo + NewLine + NewLine +
     'Setup will download the verified playback engine and WebView2 components if required.' + NewLine +
-    'Your personal Luma settings will be preserved.';
+    'Your personal Fynvi settings will be preserved.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -140,8 +156,8 @@ begin
   UseProxyFallback := False;
   try
     DownloadPage.Clear;
-    DownloadPage.Add('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z', 'Luma-playback.7z', MPVArchiveHash);
-    DownloadPage.Add('https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg', 'Luma-webview.zip', WebArchiveHash);
+    DownloadPage.Add('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z', 'Fynvi-playback.7z', MPVArchiveHash);
+    DownloadPage.Add('https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg', 'Fynvi-webview.zip', WebArchiveHash);
     if NeedWebRuntime then
       DownloadPage.Add('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'WebView2Setup.exe', '');
     DownloadPage.Show;
@@ -160,20 +176,20 @@ begin
     try
       if UseProxyFallback then begin
         InstallPage.SetText('Downloading libmpv', 'Using the configured HTTPS proxy.');
-        DownloadWithEnvironmentProxy('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z', 'Luma-playback.7z', MPVArchiveHash);
+        DownloadWithEnvironmentProxy('https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z', 'Fynvi-playback.7z', MPVArchiveHash);
         InstallPage.SetText('Downloading WebView2 loader', 'Using the configured HTTPS proxy.');
-        DownloadWithEnvironmentProxy('https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg', 'Luma-webview.zip', WebArchiveHash);
+        DownloadWithEnvironmentProxy('https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg', 'Fynvi-webview.zip', WebArchiveHash);
         if NeedWebRuntime then DownloadWithEnvironmentProxy('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'WebView2Setup.exe', '');
       end;
-      if not Verified(TmpDir + '\Luma-playback.7z', MPVArchiveHash) then RaiseException('Playback archive checksum mismatch.');
-      if not Verified(TmpDir + '\Luma-webview.zip', WebArchiveHash) then RaiseException('WebView2 archive checksum mismatch.');
+      if not Verified(TmpDir + '\Fynvi-playback.7z', MPVArchiveHash) then RaiseException('Playback archive checksum mismatch.');
+      if not Verified(TmpDir + '\Fynvi-webview.zip', WebArchiveHash) then RaiseException('WebView2 archive checksum mismatch.');
       InstallPage.SetText('Extracting and checking libmpv', 'Preparing native video playback.');
       ForceDirectories(TmpDir + '\mpv');
-      ExtractArchive(TmpDir + '\Luma-playback.7z', TmpDir + '\mpv', '', True, nil);
+      ExtractArchive(TmpDir + '\Fynvi-playback.7z', TmpDir + '\mpv', '', True, nil);
       if not Verified(MPVFile, MPVFileHash) then RaiseException('Playback component checksum mismatch.');
       InstallPage.SetText('Extracting and checking WebView2', 'Preparing embedded web views.');
       ForceDirectories(TmpDir + '\webview');
-      ExtractArchive(TmpDir + '\Luma-webview.zip', TmpDir + '\webview', '', True, nil);
+      ExtractArchive(TmpDir + '\Fynvi-webview.zip', TmpDir + '\webview', '', True, nil);
       if not Verified(WebFile, WebFileHash) then RaiseException('WebView2 loader checksum mismatch.');
       if NeedWebRuntime then begin
         InstallPage.SetText('Installing Microsoft WebView2 Runtime', 'This may take a few minutes.');
@@ -188,7 +204,7 @@ begin
           RaiseException('Microsoft WebView2 setup could not start.');
         if ResultCode = 3010 then begin
           NeedsRestart := True;
-          RaiseException('Restart Windows before continuing with Luma setup.');
+          RaiseException('Restart Windows before continuing with Fynvi setup.');
         end;
         if (ResultCode <> 0) or (not IsMachineWebViewInstalled) then
           RaiseException('Microsoft WebView2 setup did not complete. Code: ' + IntToStr(ResultCode));
@@ -197,7 +213,7 @@ begin
       InstallPage.Hide;
     end;
   except
-    Result := 'Luma could not prepare the playback dependencies. Check your internet connection and retry setup.' + #13#10 + GetExceptionMessage;
+    Result := 'Fynvi could not prepare the playback dependencies. Check your internet connection and retry setup.' + #13#10 + GetExceptionMessage;
     Log(Result);
   end;
 end;

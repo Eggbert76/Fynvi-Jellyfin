@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a problem with Luma
+about: Report a problem with Fynvi
 title: ""
 labels: bug
 ---
@@ -12,7 +12,7 @@ labels: bug
 **Expected behaviour**
 
 **Environment**
-- Luma version:
+- Fynvi version:
 - Windows version:
 - Jellyfin server version:
 - libmpv version (if known):

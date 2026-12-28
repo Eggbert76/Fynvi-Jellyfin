@@ -223,7 +223,7 @@ pub unsafe fn launch() {
     };
     gp::GdiplusStartup(&mut gd, &input, null_mut());
     let inst = GetModuleHandleW(null());
-    let class = w("LumaWindow");
+    let class = w("FynviWindow");
     let wc = WNDCLASSW {
         hInstance: inst,
         hIcon: LoadIconW(inst, 1 as _),
@@ -236,7 +236,7 @@ pub unsafe fn launch() {
     let h = CreateWindowExW(
         0,
         class.as_ptr(),
-        w("Luma").as_ptr(),
+        w("Fynvi").as_ptr(),
         (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
@@ -368,7 +368,7 @@ pub unsafe fn launch() {
             let View { desktop, ui, .. } = &mut *guard;
             desktop.update(h, ui);
             // Playback uses the native frame; browsing and text entry always
-            // use Luma's custom chrome. Recover from stale window styles.
+            // use Fynvi's custom chrome. Recover from stale window styles.
             if ui.deck.as_ref().is_none_or(|d| d.docked) && frame_needs_repair(h) {
                 frame_mode(h, true);
                 InvalidateRect(h, null(), 0);

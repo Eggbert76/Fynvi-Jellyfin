@@ -97,7 +97,7 @@ fn negotiate(api: &Api, id: &str, info: &Value, direct: bool, remux: bool) -> Re
 }
 fn playback_info(api: &Api, id: &str, direct: bool, remux: bool) -> Res<Media> {
     let profile = json!({
-        "Name":"Luma","MaxStreamingBitrate":120000000,"MaxStaticBitrate":200000000,
+        "Name":"Fynvi","MaxStreamingBitrate":120000000,"MaxStaticBitrate":200000000,
         "DirectPlayProfiles":[{"Type":"Video","Container":"mkv,mp4,mov,avi,ts,mpegts,webm,m4v,mpg,mpeg,asf,wmv,flv,ogv","VideoCodec":"h264,hevc,av1,vp9,vp8,mpeg2video,mpeg4,vc1,wmv3,theora","AudioCodec":"aac,ac3,eac3,dts,truehd,flac,mp3,opus,vorbis,pcm_s16le,pcm_s24le,alac"}],
         "TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2","MinSegments":1,"BreakOnNonKeyFrames":true}],
         "SubtitleProfiles":[{"Format":"srt","Method":"External"},{"Format":"ass","Method":"Embed"},{"Format":"ssa","Method":"Embed"},{"Format":"subrip","Method":"Embed"},{"Format":"pgssub","Method":"Embed"},{"Format":"vtt","Method":"External"}]
@@ -243,7 +243,7 @@ fn progress_mailbox_stalled_worker() {
 pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<()> {
     if !runtime::has_playback() {
         return Err(
-            "Luma playback runtime is unavailable. Rerun the Luma installer to repair it.".into(),
+            "Fynvi playback runtime is unavailable. Rerun the Fynvi installer to repair it.".into(),
         );
     }
     let id = enc(txt(&item, "Id"));
@@ -367,7 +367,7 @@ unsafe fn run(
     }
     if dll.is_null() {
         return Err(
-            "Luma playback runtime is unavailable. Rerun the Luma installer to repair it.".into(),
+            "Fynvi playback runtime is unavailable. Rerun the Fynvi installer to repair it.".into(),
         );
     }
     struct Module(HMODULE);
@@ -552,7 +552,7 @@ unsafe fn run(
         ("volume-max", "100"),
         ("hwdec", "auto"),
         ("vo", if port.is_none() { "null" } else { "gpu-next" }),
-        ("title", "Luma"),
+        ("title", "Fynvi"),
         ("idle", "no"),
         ("network-timeout", "20"),
         ("tls-verify", "yes"),

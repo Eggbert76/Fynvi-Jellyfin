@@ -1,24 +1,24 @@
 <div align="center">
 
-# Luma - Jellyfin Desktop Client for Windows
+# Fynvi - Jellyfin Desktop Client for Windows
 
-**Your library. In a new light.**
+**Your library. Elevated.**
 
 A premium, open-source Jellyfin client built in Rust, featuring cinematic visuals and integrated media playback.
 
-[**Download for Windows**](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest) · [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md)
+[**Download for Windows**](https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest) · [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md)
 
-[![Windows build](https://github.com/Eggbert76/Luma-Jellyfin/actions/workflows/windows.yml/badge.svg)](https://github.com/Eggbert76/Luma-Jellyfin/actions/workflows/windows.yml)
-[![Release](https://img.shields.io/github/v/release/Eggbert76/Luma-Jellyfin)](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest)
+[![Windows build](https://github.com/Eggbert76/Fynvi-Jellyfin/actions/workflows/windows.yml/badge.svg)](https://github.com/Eggbert76/Fynvi-Jellyfin/actions/workflows/windows.yml)
+[![Release](https://img.shields.io/github/v/release/Eggbert76/Fynvi-Jellyfin)](https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest)
 [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue.svg)](LICENSE)
 
 </div>
 
-![Luma home with fictional demonstration data and original placeholder artwork](docs/paired1440.png)
+![Fynvi home with fictional demonstration data and original placeholder artwork](docs/paired1440.png)
 
-Luma brings a responsive, cinematic library and an integrated desktop player to a self-hosted Jellyfin server. It is an independent project, not affiliated with Jellyfin.
+Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated desktop player to a self-hosted Jellyfin server. It is an independent project, not affiliated with Jellyfin.
 
-## Experience Luma
+## Experience Fynvi
 
 - Muted inline video previews, title metadata, responsive spotlight, recently added media and recommendations.
 - Movies, series, search, favourites, local watchlist, Continue Watching and episode browsing.
@@ -27,19 +27,20 @@ Luma brings a responsive, cinematic library and an integrated desktop player to 
 - Five themes, reduced motion, responsive smooth scrolling, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
 - Live server playback activity with playback method and progress, plus embedded Jellyfin administration for administrators.
 
-![Luma playback controls](docs/play1440.png)
+![Fynvi playback controls](docs/play1440.png)
 
 Screenshots use fictional demonstration data and original placeholder artwork. No films, television episodes or recordings are distributed.
 
 ## Install
 
 1. If you installed a previous AppData/MSI edition of Luma, uninstall it in Windows Settings > Apps first. Your session and preferences are retained.
-2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Luma`) and optional desktop shortcut. Administrator approval is required.
-3. Setup downloads and verifies the playback engine and WebView2 components before finishing. Jellyfin Media Player is not required. Launch Luma and connect to your Jellyfin server.
+2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Fynvi`) and optional desktop shortcut. Administrator approval is required.
+   Existing machine-wide Luma users can upgrade in place using the same installation directory. Existing profiles remain in `%LOCALAPPDATA%\Luma`; new profiles use `%LOCALAPPDATA%\Fynvi`.
+3. Setup downloads and verifies the playback engine and WebView2 components before finishing. Jellyfin Media Player is not required. Launch Fynvi and connect to your Jellyfin server.
 
 **Requirements:** Windows 10 (1809 or later) or 11 x64, a working Jellyfin server and internet access during installation. Native corner rounding requires Windows 11.
 
-The installer is not Authenticode-signed, so Windows may show a publisher or reputation warning. Luma prefers Direct Play, then negotiates remux or HLS transcoding with Jellyfin when necessary. Transcoding availability depends on server settings. Some subtitle formats and HDR configurations may require additional work.
+The installer is not Authenticode-signed, so Windows may show a publisher or reputation warning. Fynvi prefers Direct Play, then negotiates remux or HLS transcoding with Jellyfin when necessary. Transcoding availability depends on server settings. Some subtitle formats and HDR configurations may require additional work.
 
 ## Reliability and privacy
 
@@ -65,6 +66,6 @@ The Windows workflow builds the application, provisions the pinned runtimes, run
 
 ## Project
 
-[User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Eggbert76/Luma-Jellyfin/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Eggbert76/Fynvi-Jellyfin/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-Luma is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the locked dependencies. Jellyfin, mpv and WebView2 are separate projects and remain under their own terms. The installer retrieves mpv from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and the Microsoft WebView2 SDK loader and Evergreen runtime from Microsoft. They are not redistributed in the Luma setup executable. See [installer.iss](installer.iss) for the pinned versions and verified checksums. Luma does not provide media or a hosted server.
+Fynvi is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the locked dependencies. Jellyfin, mpv and WebView2 are separate projects and remain under their own terms. The installer retrieves mpv from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and the Microsoft WebView2 SDK loader and Evergreen runtime from Microsoft. They are not redistributed in the Fynvi setup executable. See [installer.iss](installer.iss) for the pinned versions and verified checksums. Fynvi does not provide media or a hosted server.

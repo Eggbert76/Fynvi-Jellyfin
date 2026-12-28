@@ -33,7 +33,7 @@ pub fn has_playback() -> bool {
 }
 pub fn setup() {
     unsafe {
-        MessageBoxW(null_mut(), w("Run the latest Luma installer again to repair the playback and WebView2 components. Your personal settings and Jellyfin session will be kept.").as_ptr(), w("Luma · Repair installation").as_ptr(), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(null_mut(), w("Run the latest Fynvi installer again to repair the playback and WebView2 components. Your personal settings and Jellyfin session will be kept.").as_ptr(), w("Fynvi · Repair installation").as_ptr(), MB_OK | MB_ICONINFORMATION);
     }
 }
 #[cfg(test)]

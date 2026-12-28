@@ -1,5 +1,5 @@
 # Fail packaging if a local user/build path occurs in the release binary.
-param([string]$Executable = (Join-Path $PSScriptRoot 'target\release\Luma.exe'))
+param([string]$Executable = (Join-Path $PSScriptRoot 'target\release\Fynvi.exe'))
 $ErrorActionPreference = 'Stop'
 $bytes = [IO.File]::ReadAllBytes($Executable)
 $views = @([Text.Encoding]::ASCII.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes,1,$bytes.Length-1))

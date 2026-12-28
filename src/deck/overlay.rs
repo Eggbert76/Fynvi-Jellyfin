@@ -38,7 +38,7 @@ impl Pane {
         }
         paint(&Brush(surface.dc));
         if self.window.is_null() {
-            let name = w("LumaPlaybackPane");
+            let name = w("FynviPlaybackPane");
             let inst = GetModuleHandleW(null());
             RegisterClassW(&WNDCLASSW {
                 hInstance: inst,
@@ -95,6 +95,249 @@ impl Pane {
             ReleaseDC(self.window, out);
         }
         ReleaseDC(parent, dc);
+    }
+}
+// A separate per-pixel-alpha child window: no solid background whatsoever.
+#[derive(Default)]
+pub(super) struct FloatingHeader {
+    window: HWND,
+    surface: Option<window::Surface>,
+    key: Option<(i32, String, String, bool)>,
+    alpha: u8,
+    fallback: bool,
+}
+impl Drop for FloatingHeader {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.window.is_null() {
+                DestroyWindow(self.window);
+            }
+        }
+    }
+}
+impl FloatingHeader {
+    pub(super) unsafe fn hide(&mut self) {
+        if !self.window.is_null() {
+            ShowWindow(self.window, SW_HIDE);
+        }
+        self.alpha = 0;
+    }
+    unsafe fn draw(&mut self, parent: HWND, a: i32, title: &str, sub: &str, hot: bool, alpha: u8) {
+        let height = 76;
+        let rect = [18, 16, a, height];
+        let dc = GetDC(parent);
+        let surface = self.surface.get_or_insert_with(|| window::Surface::new(dc));
+        if !surface.reserve(dc, a, height) {
+            ReleaseDC(parent, dc);
+            return;
+        }
+        let changed = self
+            .key
+            .as_ref()
+            .is_none_or(|(w, t, s, h)| *w != a || t != title || s != sub || *h != hot);
+        if changed {
+            paint_header(surface, a, title, sub, hot);
+            self.key = Some((a, title.to_owned(), sub.to_owned(), hot));
+        }
+        if self.window.is_null() {
+            let name = w("FynviFloatingHeader");
+            let inst = GetModuleHandleW(null());
+            RegisterClassW(&WNDCLASSW {
+                hInstance: inst,
+                lpszClassName: name.as_ptr(),
+                lpfnWndProc: Some(console::pane_proc),
+                ..Default::default()
+            });
+            self.window = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                name.as_ptr(),
+                null(),
+                WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS,
+                rect[0],
+                rect[1],
+                a,
+                height,
+                parent,
+                null_mut(),
+                inst,
+                null(),
+            );
+        }
+        if !self.window.is_null() {
+            // The header always stays above the video and pause plate, but never takes input.
+            SetWindowPos(
+                self.window,
+                HWND_TOP,
+                rect[0],
+                rect[1],
+                a,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            if changed || self.alpha != alpha {
+                if !self.fallback {
+                    let size = SIZE { cx: a, cy: height };
+                    let src = POINT { x: 0, y: 0 };
+                    let blend = BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: alpha,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                    };
+                    if UpdateLayeredWindow(
+                        self.window,
+                        dc,
+                        null(),
+                        &size,
+                        surface.dc,
+                        &src,
+                        0,
+                        &blend,
+                        ULW_ALPHA,
+                    ) == 0
+                    {
+                        self.fallback = true;
+                    }
+                }
+                if self.fallback {
+                    // Color-key fallback preserves a transparent backdrop even on older systems.
+                    SetWindowLongPtrW(self.window, GWLP_USERDATA, surface.dc as isize);
+                    SetLayeredWindowAttributes(self.window, 0, alpha, LWA_COLORKEY | LWA_ALPHA);
+                    let out = GetDC(self.window);
+                    BitBlt(out, 0, 0, a, height, surface.dc, 0, 0, SRCCOPY);
+                    ReleaseDC(self.window, out);
+                }
+                self.alpha = alpha;
+            }
+        }
+        ReleaseDC(parent, dc);
+    }
+}
+// Render the glyph and text into a monochrome mask, then add a soft, local
+// shadow. The underlying video remains fully visible outside the lettering.
+unsafe fn paint_header(
+    surface: &mut window::Surface,
+    width: i32,
+    title: &str,
+    sub: &str,
+    hot: bool,
+) {
+    const H: i32 = 76;
+    PatBlt(surface.dc, 0, 0, width, H, BLACKNESS);
+    let d = Brush(surface.dc);
+    d.glyph([6, 9, 46, 54], 0xe72b, if hot { 24 } else { 21 }, 0xffffff);
+    if sub.is_empty() {
+        d.label([67, 10, width - 82, 56], title, 24, 0xffffff, true, false);
+    } else {
+        d.label([67, 7, width - 82, 33], title, 23, 0xffffff, true, false);
+        d.label([67, 39, width - 82, 28], sub, 16, 0xffffff, false, false);
+    }
+    GdiFlush();
+    let w = width as usize;
+    let h = H as usize;
+    let mut mask = vec![0u32; w * h];
+    for y in 0..h {
+        for (x, &p) in surface.row(y as i32, width).iter().enumerate() {
+            mask[y * w + x] = (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)) / 3;
+        }
+    }
+    // Separable 7-pixel blur. Recomputed only when the text or hovered arrow changes.
+    let mut horizontal = vec![0u32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            horizontal[y * w + x] = (x.saturating_sub(3)..=(x + 3).min(w - 1))
+                .map(|i| mask[y * w + i])
+                .sum::<u32>()
+                / 7;
+        }
+    }
+    for y in 0..h {
+        let row = surface.row(y as i32, width);
+        for x in 0..w {
+            let coverage = mask[y * w + x];
+            let blur = (y.saturating_sub(3)..=(y + 3).min(h - 1))
+                .map(|i| horizontal[i * w + x])
+                .sum::<u32>()
+                / 7;
+            let shadow = (blur * 2).min(210);
+            let alpha = coverage + (255 - coverage) * shadow / 255;
+            let ink = if !sub.is_empty() && y >= 39 && x >= 67 {
+                coverage * 235 / 255
+            } else {
+                coverage
+            };
+            let tint = if hot && x < 58 { accent() } else { 0xffffff };
+            let r = ink * ((tint >> 16) & 255) / 255;
+            let g = ink * ((tint >> 8) & 255) / 255;
+            let b = ink * (tint & 255) / 255;
+            row[x] = (alpha << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+#[test]
+fn header_transparency() {
+    unsafe {
+        let dc = GetDC(null_mut());
+        let mut surface = window::Surface::new(dc);
+        assert!(surface.reserve(dc, 690, 76));
+        paint_header(
+            &mut surface,
+            690,
+            "Meridian Signal",
+            "S07 E13   An Echo in the Static",
+            false,
+        );
+        assert_eq!(surface.row(0, 690)[0], 0);
+        assert_eq!(surface.row(70, 690)[680], 0);
+        let mut transparent = 0;
+        let mut ink = 0;
+        let mut shadow = 0;
+        for y in 0..76 {
+            for &p in surface.row(y, 690).iter() {
+                let alpha = p >> 24;
+                if alpha == 0 {
+                    transparent += 1;
+                }
+                if alpha > 200 && (p & 0xffffff) > 0xaaaaaa {
+                    ink += 1;
+                }
+                if alpha > 0 && (p & 0xffffff) == 0 {
+                    shadow += 1;
+                }
+                assert!(
+                    ((p >> 16) & 255) <= alpha && ((p >> 8) & 255) <= alpha && (p & 255) <= alpha
+                );
+            }
+        }
+        assert!(transparent > 690 * 76 * 3 / 4 && ink > 100 && shadow > 100);
+        // Film-independent sample showing the transparent text over light/dark artwork.
+        if std::env::var_os("LUMA_PREVIEW").is_some() {
+            let mut preview = window::Surface::new(dc);
+            assert!(preview.reserve(dc, 820, 180));
+            let d = Brush(preview.dc);
+            d.panel([0, 0, 820, 180], 0x0f2333, 0);
+            d.panel([185, 0, 635, 180], 0xb8b4a9, 0);
+            AlphaBlend(
+                preview.dc,
+                18,
+                16,
+                690,
+                76,
+                surface.dc,
+                0,
+                0,
+                690,
+                76,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                },
+            );
+            crate::check::dump(preview.dc, 820, 180, "floating-header");
+        }
+        ReleaseDC(null_mut(), dc);
     }
 }
 fn dock_geometry(a: i32, b: i32) -> Box4 {
@@ -189,27 +432,25 @@ impl Deck {
                 d.glyph([w - 48, 2, 44, 48], 0xe711, 17, FG);
             });
     }
+    #[cfg(test)]
+    pub(crate) fn header_layer_state(&self) -> (bool, bool) {
+        (!self.header.window.is_null(), self.header.fallback)
+    }
     pub(super) unsafe fn draw_header(&mut self, parent: HWND, a: i32) {
         if self.header_alpha == 0 || self.controls.mini.is_some() {
             self.header.hide();
             return;
         }
         let wide = (a - 36).clamp(260, 690);
-        let title = self.series_title.clone();
-        let sub = self.episode_title.clone();
         let hot = inside([18, 16, 52, 58], self.pointer);
-        self.header
-            .draw(parent, [18, 16, wide, 76], self.header_alpha, |d| {
-                d.panel([0, 0, wide, 76], 0x101722, 12);
-                d.panel([6, 9, 46, 54], if hot { 0x344451 } else { 0x202a36 }, 12);
-                d.glyph([6, 9, 46, 54], 0xe72b, 21, FG);
-                if sub.is_empty() {
-                    d.label([67, 10, wide - 82, 56], &title, 24, FG, true, false);
-                } else {
-                    d.label([67, 7, wide - 82, 33], &title, 23, FG, true, false);
-                    d.label([67, 39, wide - 82, 28], &sub, 16, 0xd8dce6, false, false);
-                }
-            });
+        self.header.draw(
+            parent,
+            wide,
+            &self.series_title,
+            &self.episode_title,
+            hot,
+            self.header_alpha,
+        );
     }
 }
 #[test]

@@ -1,8 +1,8 @@
 # Build the machine-wide Inno Setup installer without installing the compiler on this PC.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$exe = Get-Item 'target\release\Luma.exe'
-if ($exe.VersionInfo.FileVersion -ne '2.4.0') { throw 'Build Luma 2.4.0 first.' }
+$exe = Get-Item 'target\release\Fynvi.exe'
+if ($exe.VersionInfo.FileVersion -ne '2.5.0') { throw 'Build Fynvi 2.5.0 first.' }
 .\audit-release.ps1
 $tool = (New-Item -ItemType Directory -Force 'target\inno-tool').FullName
 $compiler = Join-Path $tool 'compiler\ISCC.exe'
@@ -17,11 +17,11 @@ if (!(Test-Path -LiteralPath $compiler)) {
     if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $compiler)) { throw "Compiler setup failed: $($p.ExitCode)" }
 }
 $stage = (New-Item -ItemType Directory -Force 'target\installer').FullName
-# Reuse the app's generated Luma mark for the Setup executable.
+# Reuse the app's generated Fynvi mark for the Setup executable.
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $pwd 'target' }
-$icon = Get-ChildItem (Join-Path $target 'release\build') -Recurse -File -Filter 'luma.ico' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (!$icon) { throw 'Build Luma first to generate luma.ico.' }
-Copy-Item -LiteralPath $icon.FullName -Destination (Join-Path $stage 'luma.ico') -Force
+$icon = Get-ChildItem (Join-Path $target 'release\build') -Recurse -File -Filter 'fynvi.ico' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (!$icon) { throw 'Build Fynvi first to generate fynvi.ico.' }
+Copy-Item -LiteralPath $icon.FullName -Destination (Join-Path $stage 'fynvi.ico') -Force
 & $compiler 'installer.iss'
 if ($LASTEXITCODE -ne 0) { throw "Installer compiler failed: $LASTEXITCODE" }
-Get-Item 'outputs\Luma-2.4.0-Setup.exe'
+Get-Item 'outputs\Fynvi-2.5.0-Setup.exe'

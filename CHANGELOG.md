@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 - Fynvi
+
+- Luma is now Fynvi, with a new wordmark, app icon, installer branding and updated docs.
+- Floating playback header with transparent background, shadowed title and episode text, and fading Back arrow.
+- Existing Luma installation identity and profile remain compatible; new installs use Fynvi directories.
+
 ## 2.4.0 - Flow
 
 - Immediate, time-based smooth scrolling with responsive direction changes, less work during scrolling, cached fonts and artwork scaling.

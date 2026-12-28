@@ -181,6 +181,16 @@ fn mock(embedded: bool, fallback: bool) {
                         if pos >= 20_000_000 && !stopped {
                             d.motion();
                             d.draw(h, 990, 620);
+                            let (created, fallback) = d.header_layer_state();
+                            assert!(created);
+                            eprintln!(
+                                "Transparent playback header: {}",
+                                if fallback {
+                                    "colour key"
+                                } else {
+                                    "per-pixel alpha"
+                                }
+                            );
                             let host = d.host;
                             d.click(40, 36);
                             assert!(d.docked);
@@ -538,7 +548,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         streams: vec![activity::Stream {
             user: "Demo viewer".into(),
             title: "Demo series / Episode one".into(),
-            device: "Luma / Desktop".into(),
+            device: "Fynvi / Desktop".into(),
             method: "Direct Play".into(),
             paused: false,
             position: 300000000,

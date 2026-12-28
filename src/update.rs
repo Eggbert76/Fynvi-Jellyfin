@@ -2,6 +2,8 @@ use std::{fs, io::Write, path::Path};
 use windows::{core::PCWSTR, Win32::Security::Cryptography::*};
 const RELEASE_API: &str = "/repos/Eggbert76/Luma-Jellyfin/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/Eggbert76/Luma-Jellyfin/releases/latest";
+const REBRAND_API: &str = "/repos/Eggbert76/Fynvi-Jellyfin/releases/latest";
+const REBRAND_PAGE: &str = "https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest";
 static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn check_public() {
     use std::sync::atomic::Ordering;
@@ -10,15 +12,24 @@ pub fn check_public() {
     }
     std::thread::spawn(|| unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let result = crate::server::Api::public_get(RELEASE_API)
-            .and_then(|bytes| release_status(&bytes, env!("CARGO_PKG_VERSION")));
+        let (result, page) = match crate::server::Api::public_get(REBRAND_API) {
+            Ok(bytes) => (
+                release_status(&bytes, env!("CARGO_PKG_VERSION")),
+                REBRAND_PAGE,
+            ),
+            Err(_) => (
+                crate::server::Api::public_get(RELEASE_API)
+                    .and_then(|bytes| release_status(&bytes, env!("CARGO_PKG_VERSION"))),
+                RELEASE_PAGE,
+            ),
+        };
         let (message, flags) = match result {
             Ok((tag, true)) => (
-                format!("Luma {tag} is available. Open the official release page?"),
+                format!("Fynvi {tag} is available. Open the official release page?"),
                 MB_YESNO | MB_ICONINFORMATION,
             ),
             Ok(_) => (
-                format!("Luma {} is up to date.", env!("CARGO_PKG_VERSION")),
+                format!("Fynvi {} is up to date.", env!("CARGO_PKG_VERSION")),
                 MB_OK | MB_ICONINFORMATION,
             ),
             Err(e) => (
@@ -29,7 +40,7 @@ pub fn check_public() {
         if MessageBoxW(
             std::ptr::null_mut(),
             crate::w(&message).as_ptr(),
-            crate::w("Luma · Updates").as_ptr(),
+            crate::w("Fynvi · Updates").as_ptr(),
             flags,
         ) == IDYES
         {
@@ -37,7 +48,7 @@ pub fn check_public() {
             let _ = windows::Win32::UI::Shell::ShellExecuteW(
                 None,
                 windows::core::w!("open"),
-                PCWSTR(crate::w(RELEASE_PAGE).as_ptr()),
+                PCWSTR(crate::w(page).as_ptr()),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
@@ -90,6 +101,7 @@ fn valid(v: &str, exe: &[u8], sig: &[u8]) -> bool {
     if sig.len() != 384 || exe.len() > 64 * 1024 * 1024 || !exe.starts_with(b"MZ") {
         return false;
     }
+    // Keep the existing signing domain so prior publisher tooling stays compatible.
     let mut data = format!("Luma/{v}/").into_bytes();
     data.extend_from_slice(exe);
     unsafe {
@@ -161,7 +173,11 @@ pub fn launch() -> Option<()> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let v = version(name.strip_prefix("Luma-")?.strip_suffix(".exe")?)?;
+            let v = version(
+                name.strip_prefix("Fynvi-")
+                    .or_else(|| name.strip_prefix("Luma-"))?
+                    .strip_suffix(".exe")?,
+            )?;
             (v > current).then_some((v, entry.path()))
         })
         .max()?;
@@ -178,7 +194,7 @@ pub fn launch() -> Option<()> {
     }
     let cache = root.join("Releases");
     fs::create_dir_all(&cache).ok()?;
-    let file = cache.join(format!("Luma-{v}.exe"));
+    let file = cache.join(format!("Fynvi-{v}.exe"));
     if !file.exists() {
         let mut handle = fs::OpenOptions::new()
             .create_new(true)

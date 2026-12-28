@@ -119,18 +119,24 @@ pub unsafe fn splash(d: &Brush, w: i32, h: i32, t: Instant) {
         0xff000000 | p.1,
         true,
     );
-    for i in 0..3 {
-        let a = ((f - i as f32 * 0.12) * 2.).clamp(0., 1.);
-        let b = (a * (76. - 14. * i as f32)) as i32;
-        d.panel(
-            [w / 2 - 35 + i * 27, h / 2 + 10 - b, 16, b.max(1)],
-            [accent(), mix(accent(), p.4, 55), p.4][i as usize],
-            16,
-        );
+    let x = w / 2 - 42;
+    let y = h / 2 - 69;
+    for (i, (r, color)) in [
+        ([x, y, 15, 72], accent()),
+        ([x + 23, y, 61, 15], mix(accent(), p.4, 50)),
+        ([x + 23, y + 29, 42, 15], p.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = ((f - i as f32 * 0.1) * 2.).clamp(0., 1.);
+        if a > 0. {
+            d.panel(r, mix(p.1, color, (a * 100.) as u32), 15);
+        }
     }
     d.label(
         [0, h / 2 + 26, w, 48],
-        "L U M A",
+        "F Y N V I",
         29,
         mix(p.1, FG, (100. * f) as u32),
         true,

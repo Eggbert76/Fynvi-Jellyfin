@@ -1,7 +1,6 @@
 use super::*;
 use std::{
     ffi::c_void,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         Arc,
@@ -32,7 +31,7 @@ fn serve(_id: &str, stop: Arc<AtomicBool>, events: Sender<String>) -> Option<Str
     let origin = format!("http://{}", socket.local_addr().ok()?);
     socket.set_nonblocking(true).ok()?;
     let html =
-        "<!doctype html><title>Luma test</title><script>fetch('/playing')</script>".to_owned();
+        "<!doctype html><title>Fynvi test</title><script>fetch('/playing')</script>".to_owned();
     thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let Ok((mut s, _)) = socket.accept() else {
@@ -206,9 +205,8 @@ impl Web {
         };
         let (tx, pending) = channel();
         let cancelled = stop.clone();
-        let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("Luma")
-            .join(if seerr { "SeerrWeb" } else { "JellyfinWeb" });
+        std::env::var_os("LOCALAPPDATA")?;
+        let folder = hub::root().join(if seerr { "SeerrWeb" } else { "JellyfinWeb" });
         let callback = handler(move |hr, env| {
             if hr < 0 || env.is_null() || cancelled.load(Ordering::SeqCst) {
                 let _ = ev.send("/failed".into());

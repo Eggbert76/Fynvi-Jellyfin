@@ -148,18 +148,15 @@ impl Brush {
         SelectObject(self.0, prev);
     }
     pub unsafe fn logo(&self, x: i32, y: i32) {
-        for (i, col) in [
-            accent(),
+        // Three separate strokes form a compact, cinematic F mark.
+        self.panel([x, y + 6, 6, 26], accent(), 6);
+        self.panel(
+            [x + 9, y + 6, 22, 6],
             style::mix(accent(), style::palette().4, 50),
-            style::palette().4,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let i = i as i32;
-            self.panel([x + i * 9, y + 6 + i * 5, 6, 26 - i * 5], col, 6)
-        }
-        self.label([x + 36, y, 100, 36], "L U M A", 19, FG, true, false)
+            6,
+        );
+        self.panel([x + 9, y + 17, 15, 6], style::palette().4, 6);
+        self.label([x + 40, y, 100, 36], "F Y N V I", 18, FG, true, false)
     }
 }
 #[link(name = "shlwapi")]
