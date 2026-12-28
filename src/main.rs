@@ -36,6 +36,7 @@ mod style;
 use paint::*;
 mod ui;
 use ui::*;
+mod runtime;
 mod update;
 mod window;
 fn main() {

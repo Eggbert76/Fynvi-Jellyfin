@@ -1,11 +1,21 @@
-# Luma 2.0.3 — User guide
+# Luma 2.1.1 — User guide
 
-Open Luma-2.0.3-Setup.msi, select Install, then open Luma from Start. The per-user installer places Luma.exe under %LOCALAPPDATA%\Programs\Luma. Use Windows Settings > Apps > Installed apps to uninstall. Your existing session, watchlist, settings and artwork cache live separately under %LOCALAPPDATA%\Luma and are preserved. The old portable exe remains wherever you saved it. This independent Windows client is unsigned. It uses the libmpv-2.dll already installed in C:\Program Files\Jellyfin\Jellyfin Media Player. Leave that installation in place. If absent, Luma can load a compatible x64 libmpv-2.dll beside the executable. No player DLL is redistributed.
+Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. If the old MSI was installed under a different Windows account, uninstall it from that account.
+
+Run Luma-2.1.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Luma. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Luma.exe and are removed with Luma. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Luma is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, including its scheme and port, for example http://192.168.1.50:8096. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names and IPv4 addresses work. Reverse proxy subpaths are supported.
 
 Luma saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Luma\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Luma and remove this file. No password is saved to disk by Luma.
 
+
+## Version 2.1.1
+
+Machine-wide Windows setup installs the playback dependencies before launch. Choose the installation location and optional desktop shortcut, then finish the wizard.
+
+## Version 2.1.0
+
+Standalone runtime management, negotiated playback with automatic startup fallback, and More settings > Check for updates to check the public GitHub release. Updates open the official release page only when you confirm.
 
 ## Version 2.0.3
 
@@ -25,7 +35,7 @@ Use the gear to choose Obsidian, Aurora, Ember, Midnight or Sakura. More setting
 
 Open a series to browse seasons. Leave the pointer over an available episode for about half a second to play a silent inline sample. Episode previews can reveal plot details. Cast portraits and format badges depend on Jellyfin metadata. Pause outside the compact player to see the logo or title, episode, time remaining and estimated finish. These estimates assume playback resumes now.
 
-Build the Windows x64 installer by running cargo build --release --locked and then .\installer.ps1 from PowerShell with makecab and Windows Installer available. The optional updater uses a detached publisher signature, separate from Windows Authenticode. The GitHub MSI itself is unsigned.
+Build the Windows x64 installer by running cargo build --release --locked and then .\installer.ps1 from PowerShell; the build script obtains a verified portable Inno Setup compiler if needed. The optional updater uses a detached publisher signature, separate from Windows Authenticode. The GitHub setup executable itself is unsigned.
 
 ## Home
 
@@ -39,7 +49,7 @@ Home loads recommendations from Jellyfin Similar using a recently played title. 
 
 In fullscreen and mini-player mode the translucent controls slide down after 2.6 seconds of inactivity, including while paused. Move the mouse or use a playback shortcut to bring them back. Track selection and slider drags keep the controls open. The normal window keeps a docked bar. With enough space and a known duration, Finishes at shows the local 24-hour finish time assuming normal playback from the current position. Drag the timeline to preview a different finish time. Double-click or press F or F11 for fullscreen. Press P to toggle a compact always-on-top player using the same window. Escape restores the window first. Q stops and returns to the library. Use Space to pause, Left and Right to skip ten seconds, Up and Down for volume and M to mute. Hover the timeline for a time and a thumbnail when the server supplies Trickplay sheets. Click or drag the timeline to seek. Drag the volume slider or use the wheel to adjust sound. Click the speaker to mute. The waveform and caption icons open the Audio and Subtitles panel. Scroll through tracks or use Left and Right to switch tabs, Up and Down to highlight a track, Enter to select and Escape to dismiss. Select Off to hide subtitles. A and J cycle tracks. I toggles playback statistics. S skips the current intro, recap or credits when the server returns a matching media segment. Skipping and thumbnail previews require server data.
 
-At natural episode end an eight-second countdown offers Play now or Cancel if another regular episode was found. Enter starts that episode and Escape cancels. Manual stops do not advance. Luma requests hardware decoding and uses Direct Play with the first source. There is no transcoding fallback or automatic HDR display switching. External subtitle files may not appear. Playback progress is reported on start, pause changes, approximately every five seconds and stop.
+At natural episode end an eight-second countdown offers Play now or Cancel if another regular episode was found. Enter starts that episode and Escape cancels. Manual stops do not advance. Luma requests hardware decoding and prefers Direct Play. If the server offers a remux or HLS transcode, Luma can use those modes and retry startup failures with a more compatible stream. Automatic mid-playback recovery and HDR display switching are not implemented. External subtitle files may not appear. Playback progress is reported on start, pause changes, approximately every five seconds and stop.
 
 The Windows taskbar preview provides back ten seconds, pause or play and forward ten seconds. With Luma focused, the first XInput controller uses the D-pad to navigate, A to select, B to return and shoulder buttons to page. In playback use A for pause, B to return, D-pad to seek or adjust volume, Start for fullscreen, X for skip and Y for subtitles. Native menus, sign-in and web pages may need the keyboard or mouse.
 
@@ -49,7 +59,7 @@ The gear opens Settings. More settings includes five accent colours, preview rot
 
 Set your own Seerr address under More settings before opening Seerr. Type a title in search and choose Explore then Search or request in Seerr. Use Seerr requests to review availability and download progress exposed by your installation. Seerr controls login, requests, permissions and progress. Luma does not receive your Seerr API key or submit requests automatically. Your PC needs network access to your configured Seerr server and a trusted certificate.
 
-Open Jellyfin Web through Settings or F6. Back to Luma or F6 returns from either web view. Web playback uses the server web player. WebView2 and the x64 Microsoft WebView2Loader.dll are needed. Place a trusted x64 loader beside Luma if needed. Each web view has a separate browser profile. Sign out of each independently.
+Open Jellyfin Web through Settings or F6. Back to Luma or F6 returns from either web view. Web playback uses the server web player. The WebView2 components are installed during Windows setup. Rerun the Luma setup executable to repair them if required. Each web view has a separate browser profile. Sign out of each independently.
 
 Discord Rich Presence is off by default. Enter a Discord application ID under More settings to share the title and pause state with the desktop Discord client on subsequent playback. Clear the field to disable it. This does not require a Discord user token.
 
@@ -57,7 +67,7 @@ Luma keeps settings, watchlist metadata, browser profiles and cached images unde
 
 ## Optional automatic updates
 
-No public release server is configured. Point Automatic update folder at an absolute local or shared directory containing Luma-X.Y.Z.exe and its matching Luma-X.Y.Z.exe.sig. At launch Luma checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
+For public releases, use More settings > Check for updates. Luma checks GitHub without Jellyfin credentials and opens the official release page with your confirmation. Installer execution remains manual. For optional signed local updates: Point Automatic update folder at an absolute local or shared directory containing Luma-X.Y.Z.exe and its matching Luma-X.Y.Z.exe.sig. At launch Luma checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
 
 Build with stable Rust targeting x86_64-pc-windows-msvc and the Windows SDK. Use cargo build --release --locked and cargo test --release --locked. Tests need the media and web runtimes. Set LUMA_BENCH=1 to include synthetic Home scroll timing. LUMA_SIGNED_TEST can point at a matching release executable with its adjacent signature to exercise the signature checks.
 

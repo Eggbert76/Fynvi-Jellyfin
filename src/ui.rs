@@ -875,7 +875,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             d.label(
                 [x, y + 368, sw, 32],
-                &format!("Luma 2.0.3     /     {}", self.api.as_ref().unwrap().base),
+                &format!("Luma 2.1.1     /     {}", self.api.as_ref().unwrap().base),
                 16,
                 DIM,
                 false,

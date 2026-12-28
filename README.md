@@ -22,7 +22,7 @@ Luma brings a responsive, cinematic library and an integrated desktop player to 
 
 - Muted inline video previews, title metadata, recently added media and recommendations.
 - Movies, series, search, favourites, local watchlist, Continue Watching and episode browsing.
-- Integrated libmpv playback, Direct Play, subtitle and audio selection, timeline previews where available, volume controls, next-episode countdown and estimated finish time.
+- Integrated libmpv playback with Direct Play, remux and transcoding negotiation, subtitle and audio selection, timeline previews where available, volume controls, next-episode countdown and estimated finish time.
 - Fullscreen with auto-hiding controls, compact always-on-top player, controller navigation and Windows taskbar controls.
 - Five themes, reduced motion, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
 
@@ -32,13 +32,13 @@ Screenshots use fictional demonstration data and original placeholder artwork. N
 
 ## Install
 
-1. Install [Jellyfin Media Player](https://github.com/jellyfin/jellyfin-media-player/releases) or provide a compatible x64 libmpv-2.dll next to Luma.
-2. Download the latest [Windows x64 MSI](https://github.com/Eggbert76/Luma/releases/latest), run it and launch Luma from Start.
-3. Enter your Jellyfin server URL and sign in to your account.
+1. If you installed a previous AppData/MSI edition of Luma, uninstall it in Windows Settings > Apps first. Your session and preferences are retained.
+2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Luma/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Luma`) and optional desktop shortcut. Administrator approval is required.
+3. Setup downloads and verifies the playback engine and WebView2 components before finishing. Jellyfin Media Player is not required. Launch Luma and connect to your Jellyfin server.
 
-**Requirements:** Windows 10 or 11 x64, a working Jellyfin server and a compatible libmpv runtime. Optional embedded web views require WebView2 Runtime and a compatible x64 loader. Native corner rounding requires Windows 11.
+**Requirements:** Windows 10 (1809 or later) or 11 x64, a working Jellyfin server and internet access during installation. Native corner rounding requires Windows 11.
 
-The MSI is not Authenticode-signed, so Windows may show a publisher or reputation warning. Luma currently uses Direct Play without an automatic transcoding fallback. Some subtitle formats and HDR configurations may require additional work.
+The installer is not Authenticode-signed, so Windows may show a publisher or reputation warning. Luma prefers Direct Play, then negotiates remux or HLS transcoding with Jellyfin when necessary. Transcoding availability depends on server settings. Some subtitle formats and HDR configurations may require additional work.
 
 ## Building from source
 
@@ -47,20 +47,19 @@ Install stable Rust targeting x86_64-pc-windows-msvc, Visual Studio C++ Build To
 From PowerShell:
 
     cargo build --release --locked
-    .\target\release\Luma.exe
-
-To create the MSI:
-
     .\installer.ps1
 
-On a Windows desktop with the playback and WebView2 runtimes installed:
+The packaging script uses the pinned Inno Setup compiler in portable mode inside `target`. Install the resulting EXE from `outputs` before launching the app. Inno Setup's compiler is a separate tool with its own licence; this project uses it for non-commercial development.
 
+On a Windows desktop, provision the pinned runtimes and run tests:
+
+    .\runtime.ps1
     cargo test --release --locked
 
-The Windows workflow builds the application, compiles the test suite, runs runtime-independent checks and produces an unsigned installer artifact.
+The Windows workflow builds the application, provisions the pinned runtimes, runs runtime and negotiation checks, and builds and smoke-tests the unsigned setup executable.
 
 ## Project
 
 [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Eggbert76/Luma/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-Luma is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the locked dependencies. Jellyfin, mpv and WebView2 are separate projects and remain under their own terms. Luma does not provide media or a hosted server.
+Luma is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the locked dependencies. Jellyfin, mpv and WebView2 are separate projects and remain under their own terms. The installer retrieves mpv from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and the Microsoft WebView2 SDK loader and Evergreen runtime from Microsoft. They are not redistributed in the Luma setup executable. See [installer.iss](installer.iss) for the pinned versions and verified checksums. Luma does not provide media or a hosted server.

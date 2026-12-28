@@ -1,5 +1,57 @@
 use std::{fs, io::Write, path::Path};
 use windows::{core::PCWSTR, Win32::Security::Cryptography::*};
+pub fn check_public() {
+    std::thread::spawn(|| unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let result = crate::server::Api::public_get("/repos/Eggbert76/Luma/releases/latest")
+            .and_then(|bytes| {
+                serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .map_err(|_| "Invalid release response".into())
+            })
+            .and_then(|release| {
+                let tag = release["tag_name"]
+                    .as_str()
+                    .ok_or("Missing release version")?;
+                let parsed =
+                    version(tag.trim_start_matches('v')).ok_or("Invalid release version")?;
+                Ok((
+                    tag.to_owned(),
+                    parsed > version(env!("CARGO_PKG_VERSION")).unwrap(),
+                ))
+            });
+        let (message, flags) = match result {
+            Ok((tag, true)) => (
+                format!("Luma {tag} is available. Open the official release page?"),
+                MB_YESNO | MB_ICONINFORMATION,
+            ),
+            Ok(_) => (
+                format!("Luma {} is up to date.", env!("CARGO_PKG_VERSION")),
+                MB_OK | MB_ICONINFORMATION,
+            ),
+            Err(e) => (
+                format!("Could not check GitHub for updates.\n{e}"),
+                MB_OK | MB_ICONWARNING,
+            ),
+        };
+        if MessageBoxW(
+            std::ptr::null_mut(),
+            crate::w(&message).as_ptr(),
+            crate::w("Luma · Updates").as_ptr(),
+            flags,
+        ) == IDYES
+        {
+            // Fixed official repository URL, never a URL supplied by a response.
+            let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                windows::core::w!("https://github.com/Eggbert76/Luma/releases/latest"),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            );
+        }
+    });
+}
 fn version(s: &str) -> Option<[u32; 3]> {
     let p: Vec<_> = s
         .split('.')
@@ -112,7 +164,16 @@ pub fn launch() -> Option<()> {
     if fs::read(&file).ok()? != exe {
         return None;
     }
-    std::process::Command::new(file).spawn().ok()?;
+    let mut child = std::process::Command::new(file);
+    if let Some(runtime) = crate::runtime::paths("libmpv-2.dll")
+        .into_iter()
+        .find(|p| p.is_file())
+    {
+        if let Some(dir) = runtime.parent() {
+            child.env("LUMA_INSTALLED_RUNTIME_DIR", dir);
+        }
+    }
+    child.spawn().ok()?;
     Some(())
 }
 #[test]

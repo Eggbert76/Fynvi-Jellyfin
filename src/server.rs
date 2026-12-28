@@ -113,7 +113,7 @@ impl Api {
     }
     pub fn auth(&self) -> String {
         format!(
-            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="2.0.3", Token="{}""#,
+            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="2.1.1", Token="{}""#,
             self.device, self.token
         )
     }
@@ -121,11 +121,31 @@ impl Api {
         self.request(path, if body.is_some() { "POST" } else { "GET" }, body)
     }
     pub fn request(&self, path: &str, verb: &str, body: Option<Value>) -> Res<Vec<u8>> {
+        self.request_inner(path, verb, body, true)
+    }
+    pub fn public_get(path: &str) -> Res<Vec<u8>> {
+        let api = Self {
+            base: "https://api.github.com".into(),
+            ..Default::default()
+        };
+        api.request_inner(path, "GET", None, false)
+    }
+    fn request_inner(
+        &self,
+        path: &str,
+        verb: &str,
+        body: Option<Value>,
+        auth: bool,
+    ) -> Res<Vec<u8>> {
         unsafe {
             let (host, port, prefix, ssl) = parse(&self.base)?;
             let s = handle(WinHttpOpen(
                 w("Luma/0.1").as_ptr(),
-                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                if auth {
+                    WINHTTP_ACCESS_TYPE_NO_PROXY
+                } else {
+                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+                },
                 null(),
                 null(),
                 0,
@@ -153,10 +173,14 @@ impl Api {
             }
             let data = body.map(|x| x.to_string()).unwrap_or_default();
             let n = data.len() as u32;
-            let hdr = w(&format!(
-                "Authorization: {}\r\nContent-Type: application/json\r\n",
-                self.auth()
-            ));
+            let hdr = w(&if auth {
+                format!(
+                    "Authorization: {}\r\nContent-Type: application/json\r\n",
+                    self.auth()
+                )
+            } else {
+                "Accept: application/vnd.github+json\r\n".into()
+            });
             if WinHttpSendRequest(
                 r.0,
                 hdr.as_ptr(),

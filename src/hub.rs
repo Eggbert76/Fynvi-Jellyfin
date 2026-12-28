@@ -560,6 +560,8 @@ impl Ui {
                         if self.hub.enabled(k) { "On" } else { "Off" }
                     ));
                 }
+                labels.push("Repair installation".into());
+                labels.push("Check for updates".into());
                 let n = menu(h, &labels);
                 match n {
                     1 => {
@@ -584,6 +586,8 @@ impl Ui {
                         let k = toggles[n - 5].0;
                         self.hub.config[k] = json!(!self.hub.enabled(k));
                     }
+                    9 => runtime::setup(),
+                    10 => update::check_public(),
                     _ => {}
                 }
                 self.hub.save();

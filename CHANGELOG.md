@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.1 — Windows installer
+
+- Traditional machine-wide installation wizard with an installation directory, optional desktop icon and Finish page.
+- Default installation directory is Program Files\Luma; personal settings and session data remain in AppData.
+- Verified playback and WebView2 components installed during setup, not on first launch.
+- Upgrade from the older per-user MSI by uninstalling it first; personal data is retained.
+
+## 2.1.0 — Standalone Edition
+
+- Managed first-run mpv and WebView2 provisioning, with verified pinned downloads and repair from Settings.
+- Negotiated Direct Play, Direct Stream and HLS transcoding startup fallback via Jellyfin.
+- GitHub stable release checks from Settings, without automatic executable downloads.
+- Production playback no longer searches the Jellyfin Media Player installation.
+
 ## 2.0.3 — Publication preparation
 
 - Removed the private Seerr server default; users configure their own URL.

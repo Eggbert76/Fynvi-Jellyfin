@@ -138,16 +138,30 @@ impl Drop for Controller {
 }
 type Create = unsafe extern "system" fn(*const u16, *const u16, P, *mut Handler) -> i32;
 unsafe fn loader() -> Option<Create> {
-    static ENTRY: std::sync::OnceLock<Option<Create>> = std::sync::OnceLock::new();
-    *ENTRY.get_or_init(||{
-        let mut paths=vec![PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\Markdown\runtimes\win-x64\native\WebView2Loader.dll")];
-        if let Ok(exe)=std::env::current_exe(){paths.push(exe.with_file_name("WebView2Loader.dll"))}
-        for path in paths{
-            let lib=LoadLibraryExW(w(&path.to_string_lossy()).as_ptr(),null_mut(),LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if !lib.is_null(){if let Some(entry)=GetProcAddress(lib,c"CreateCoreWebView2EnvironmentWithOptions".as_ptr().cast()){return Some(std::mem::transmute::<unsafe extern "system" fn()->isize,Create>(entry))}FreeLibrary(lib);}
+    static ENTRY: std::sync::OnceLock<Create> = std::sync::OnceLock::new();
+    if let Some(entry) = ENTRY.get() {
+        return Some(*entry);
+    }
+    for path in runtime::paths("WebView2Loader.dll") {
+        let lib = LoadLibraryExW(
+            w(&path.to_string_lossy()).as_ptr(),
+            null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        if !lib.is_null() {
+            if let Some(entry) = GetProcAddress(
+                lib,
+                c"CreateCoreWebView2EnvironmentWithOptions".as_ptr().cast(),
+            ) {
+                let entry =
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(entry);
+                let _ = ENTRY.set(entry);
+                return Some(entry);
+            }
+            FreeLibrary(lib);
         }
-        None
-    })
+    }
+    None
 }
 pub struct Web {
     stop: Arc<AtomicBool>,

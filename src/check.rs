@@ -5,13 +5,17 @@ use std::{
 };
 #[test]
 fn mock_server() {
-    mock(false)
+    mock(false, false)
 }
 #[test]
 fn embedded_video() {
-    mock(true)
+    mock(true, false)
 }
-fn mock(embedded: bool) {
+#[test]
+fn playback_fallback() {
+    mock(false, true)
+}
+fn mock(embedded: bool, fallback: bool) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = format!("http://{}", socket.local_addr().unwrap());
     let worker = thread::spawn(move || {
@@ -47,6 +51,7 @@ fn mock(embedded: bool) {
             eprintln!("{path}");
             actions.push(path.to_string());
             let mut mime = "application/json";
+            let mut status = "200 OK";
             let data = match path {
                 "/Users/AuthenticateByName" => {
                     assert_eq!(
@@ -60,9 +65,22 @@ fn mock(embedded: bool) {
                 "/Items/movie/Similar"=>br#"{"Items":[{"Id":"other","Name":"Other","Type":"Movie"}]}"#.to_vec(),
                 "/Users/usr/FavoriteItems/movie"=>br#"{}"#.to_vec(),
                 "/Items/movie/PlaybackInfo" => {
-                    br#"{"PlaySessionId":"session","MediaSources":[{"Id":"file"}]}"#.to_vec()
+                    let request: Value=serde_json::from_slice(&body).unwrap();
+                    assert_eq!(request["EnableTranscoding"],true);
+                    if !fallback || request["EnableDirectPlay"] == true {
+                        br#"{"PlaySessionId":"session","MediaSources":[{"Id":"file","SupportsDirectPlay":true}]}"#.to_vec()
+                    } else if request["EnableDirectStream"] == true {
+                        br#"{"PlaySessionId":"remux","MediaSources":[{"Id":"file","SupportsDirectStream":true,"SupportsTranscoding":true,"TranscodingUrl":"/Videos/movie/remux?TranscodeReasons=ContainerNotSupported"}]}"#.to_vec()
+                    } else {
+                        assert_eq!(request["AllowVideoStreamCopy"],false);
+                        br#"{"PlaySessionId":"transcode","MediaSources":[{"Id":"file","SupportsTranscoding":true,"TranscodingUrl":"/Videos/movie/transcode?VideoCodec=h264&AudioCodec=aac"}]}"#.to_vec()
+                    }
                 }
-                "/Videos/movie/stream" => {
+                "/Videos/movie/stream" | "/Videos/movie/remux" if fallback => {
+                    status = "404 Not Found";
+                    vec![]
+                }
+                "/Videos/movie/stream" | "/Videos/movie/transcode" => {
                     eprintln!("{hdr}");
                     mime = "video/x-yuv4mpeg";
                     let mut b = b"YUV4MPEG2 W64 H36 F10:1 Ip A1:1 C420jpeg\n".to_vec();
@@ -73,12 +91,19 @@ fn mock(embedded: bool) {
                     }
                     b
                 }
-                _ => b"{}".to_vec(),
+                _ => {
+                    if fallback && path.starts_with("/Sessions/Playing") {
+                        let report: Value=serde_json::from_slice(&body).unwrap();
+                        assert_eq!(report["PlayMethod"],"Transcode");
+                        assert_eq!(report["PlaySessionId"],"transcode");
+                    }
+                    b"{}".to_vec()
+                },
             };
             if path != "/Users/AuthenticateByName" {
                 assert!(hdr.contains("Token=\"dummy\""))
             }
-            write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
+            write!(s,"HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
             let _ = s.write_all(&data);
             if path.ends_with("/Stopped") {
                 break;
@@ -181,6 +206,11 @@ fn mock(embedded: bool) {
         }
     }
     let actions = worker.join().unwrap();
+    if fallback {
+        assert!(actions.iter().any(|s| s == "/Videos/movie/stream"));
+        assert!(actions.iter().any(|s| s == "/Videos/movie/remux"));
+        assert!(actions.iter().any(|s| s == "/Videos/movie/transcode"));
+    }
     assert!(actions.iter().any(|s| s == "/Sessions/Playing"));
     assert!(actions.iter().any(|s| s == "/Sessions/Playing/Progress"))
 }

@@ -9,61 +9,230 @@ struct Event {
     reply: u64,
     data: Ptr,
 }
-pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<()> {
-    let id = enc(txt(&item, "Id"));
-    let info:Value=serde_json::from_slice(&api.raw(&format!("/Items/{id}/PlaybackInfo?UserId={}",api.user),Some(json!({"UserId":api.user,"StartTimeTicks":start,"EnableDirectPlay":true,"EnableDirectStream":false,"EnableTranscoding":false})))?).map_err(|_|"Invalid playback information")?;
-    let source = &info["MediaSources"][0];
-    let sid = txt(source, "Id");
-    if sid.is_empty() {
-        return Err("No accessible media source for Direct Play".into());
-    }
-    let url = format!(
-        "{}/Videos/{id}/stream?Static=true&MediaSourceId={}&PlaySessionId={}",
-        api.base,
-        enc(sid),
-        enc(txt(&info, "PlaySessionId"))
-    );
-    let (tx, rx) = std::sync::mpsc::channel::<(&'static str, i64, bool)>();
-    let auth = api.auth();
-    let reports = std::thread::spawn(move || {
-        let mut result = Ok(());
-        for (action, pos, paused) in rx {
-            let data = json!({"ItemId":id,"MediaSourceId":info["MediaSources"][0]["Id"],"PlaySessionId":info["PlaySessionId"],"PositionTicks":pos,"IsPaused":paused,"PlayMethod":"DirectPlay","CanSeek":true});
-            result = api
-                .raw(&format!("/Sessions/Playing{action}"), Some(data))
-                .map(|_| ())
-                .map_err(|_| "Could not save playback progress".to_string())
+#[derive(Debug, PartialEq)]
+struct Media {
+    url: String,
+    source: String,
+    session: String,
+    method: &'static str,
+}
+fn negotiate(api: &Api, id: &str, info: &Value, direct: bool, remux: bool) -> Res<Media> {
+    let sources = info["MediaSources"]
+        .as_array()
+        .ok_or("No accessible media sources")?;
+    let session = txt(info, "PlaySessionId").to_owned();
+    for mode in ["DirectPlay", "DirectStream", "Transcode"] {
+        for source in sources {
+            let sid = txt(source, "Id");
+            if sid.is_empty() {
+                continue;
+            }
+            let url = if mode == "DirectPlay" {
+                if !direct || source["SupportsDirectPlay"] != true {
+                    continue;
+                }
+                format!(
+                    "{}/Videos/{id}/stream?Static=true&MediaSourceId={}&PlaySessionId={}",
+                    api.base,
+                    enc(sid),
+                    enc(&session)
+                )
+            } else {
+                let path = txt(source, "TranscodingUrl");
+                if mode == "DirectStream"
+                    && remux
+                    && path.is_empty()
+                    && source["SupportsDirectStream"] == true
+                {
+                    return Ok(Media {
+                        url: format!(
+                            "{}/Videos/{id}/stream?Static=false&MediaSourceId={}&PlaySessionId={}",
+                            api.base,
+                            enc(sid),
+                            enc(&session)
+                        ),
+                        source: sid.into(),
+                        session,
+                        method: mode,
+                    });
+                }
+                if !path.starts_with('/')
+                    || path.starts_with("//")
+                    || path.contains('\\')
+                    || path.chars().any(char::is_control)
+                {
+                    continue;
+                }
+                let lower = path.to_ascii_lowercase();
+                let copies = lower.split(['?', '&']).any(|s| s == "videocodec=copy")
+                    && lower.split(['?', '&']).any(|s| s == "audiocodec=copy");
+                let container_only = lower
+                    .split(['?', '&'])
+                    .any(|s| s == "transcodereasons=containernotsupported");
+                let is_remux = source["SupportsDirectStream"] == true && (copies || container_only);
+                if mode == "DirectStream" && (!remux || !is_remux) {
+                    continue;
+                }
+                if mode == "Transcode"
+                    && (source["SupportsTranscoding"] != true || (!remux && is_remux))
+                {
+                    continue;
+                }
+                let (_, _, prefix, _) = parse(&api.base)?;
+                if !prefix.is_empty() && path.starts_with(&format!("{prefix}/")) {
+                    format!("{}{path}", api.base.trim_end_matches(&prefix))
+                } else {
+                    format!("{}{path}", api.base)
+                }
+            };
+            return Ok(Media {
+                url,
+                source: sid.into(),
+                session,
+                method: mode,
+            });
         }
-        result
+    }
+    Err("Jellyfin did not offer a compatible playback source".into())
+}
+fn playback_info(api: &Api, id: &str, direct: bool, remux: bool) -> Res<Media> {
+    let profile = json!({
+        "Name":"Luma","MaxStreamingBitrate":120000000,"MaxStaticBitrate":200000000,
+        "DirectPlayProfiles":[{"Type":"Video","Container":"mkv,mp4,mov,avi,ts,mpegts,webm,m4v,mpg,mpeg,asf,wmv,flv,ogv","VideoCodec":"h264,hevc,av1,vp9,vp8,mpeg2video,mpeg4,vc1,wmv3,theora","AudioCodec":"aac,ac3,eac3,dts,truehd,flac,mp3,opus,vorbis,pcm_s16le,pcm_s24le,alac"}],
+        "TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2","MinSegments":1,"BreakOnNonKeyFrames":true}],
+        "SubtitleProfiles":[{"Format":"srt","Method":"External"},{"Format":"ass","Method":"Embed"},{"Format":"ssa","Method":"Embed"},{"Format":"subrip","Method":"Embed"},{"Format":"pgssub","Method":"Embed"},{"Format":"vtt","Method":"External"}]
     });
-    let result = unsafe {
-        run(&url, &auth, start, port, None, |a, p, b| {
-            let _ = tx.send((a, p, b));
-        })
+    let info: Value = serde_json::from_slice(&api.raw(&format!("/Items/{id}/PlaybackInfo?UserId={}", enc(&api.user)), Some(json!({
+        "UserId":api.user,"StartTimeTicks":0,"IsPlayback":true,"EnableDirectPlay":direct,"EnableDirectStream":remux,"EnableTranscoding":true,
+        "AllowVideoStreamCopy":remux,"AllowAudioStreamCopy":remux,"DeviceProfile":profile
+    })))?).map_err(|_|"Invalid playback information")?;
+    negotiate(api, id, &info, direct, remux)
+}
+#[test]
+fn playback_negotiation() {
+    let api = Api {
+        base: "https://example.org/jellyfin".into(),
+        ..Default::default()
     };
-    drop(tx);
-    let sync = reports.join().map_err(|_| "Progress worker stopped")?;
-    result.and(sync)
+    let info = json!({"PlaySessionId":"session","MediaSources":[
+        {"Id":"file","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,
+        "TranscodingUrl":"/jellyfin/Videos/movie/master.m3u8?TranscodeReasons=ContainerNotSupported"}
+    ]});
+    let direct = negotiate(&api, "movie", &info, true, true).unwrap();
+    assert_eq!(direct.method, "DirectPlay");
+    assert!(direct.url.contains("Static=true"));
+    let remux = negotiate(&api, "movie", &info, false, true).unwrap();
+    assert_eq!(remux.method, "DirectStream");
+    assert_eq!(remux.url,"https://example.org/jellyfin/Videos/movie/master.m3u8?TranscodeReasons=ContainerNotSupported");
+    let mut transcode = info.clone();
+    transcode["MediaSources"][0]["TranscodingUrl"] =
+        json!("/Videos/movie/master.m3u8?VideoCodec=h264&AudioCodec=aac");
+    assert_eq!(
+        negotiate(&api, "movie", &transcode, false, false)
+            .unwrap()
+            .method,
+        "Transcode"
+    );
+    transcode["MediaSources"][0]["TranscodingUrl"] = json!("//external.example/stream");
+    assert!(negotiate(&api, "movie", &transcode, false, false).is_err());
+    assert!(negotiate(&api, "movie", &info, false, false).is_err());
+}
+pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<()> {
+    if !runtime::has_playback() {
+        return Err(
+            "Luma playback runtime is unavailable. Rerun the Luma installer to repair it.".into(),
+        );
+    }
+    let id = enc(txt(&item, "Id"));
+    let mut last = "No playable media source".to_owned();
+    let mut previous = String::new();
+    for (direct, remux) in [(true, true), (false, true), (false, false)] {
+        let media = match playback_info(&api, &id, direct, remux) {
+            Ok(media) => media,
+            Err(e) => {
+                last = e;
+                continue;
+            }
+        };
+        if media.url == previous {
+            continue;
+        }
+        previous = media.url.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<(&'static str, i64, bool)>();
+        let (a, i, s, session, method) = (
+            api.clone(),
+            id.clone(),
+            media.source.clone(),
+            media.session.clone(),
+            media.method,
+        );
+        let reports = thread::spawn(move || {
+            let mut result = Ok(());
+            for (action, pos, paused) in rx {
+                let data = json!({"ItemId":i,"MediaSourceId":s,"PlaySessionId":session,"PositionTicks":pos,"IsPaused":paused,"PlayMethod":method,"CanSeek":true});
+                result = a
+                    .raw(&format!("/Sessions/Playing{action}"), Some(data))
+                    .map(|_| ())
+                    .map_err(|_| "Could not save playback progress".to_string());
+            }
+            result
+        });
+        let loaded = std::cell::Cell::new(false);
+        let result = unsafe {
+            run(
+                &media.url,
+                &api.auth(),
+                start,
+                port.as_ref(),
+                None,
+                method,
+                |a, p, b| {
+                    if a.is_empty() {
+                        loaded.set(true);
+                    }
+                    let _ = tx.send((a, p, b));
+                },
+            )
+        };
+        drop(tx);
+        let sync = reports.join().map_err(|_| "Progress worker stopped")?;
+        if !loaded.get()
+            && media.method != "DirectPlay"
+            && !media.session.is_empty()
+            && !api.device.is_empty()
+        {
+            // A failed/cancelled HLS startup may already have created an encoder.
+            let _ = api.request(
+                &format!(
+                    "/Videos/ActiveEncodings?DeviceId={}&PlaySessionId={}",
+                    enc(&api.device),
+                    enc(&media.session)
+                ),
+                "DELETE",
+                None,
+            );
+        }
+        match result {
+            Ok(()) => return sync,
+            Err(e) if loaded.get() => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 unsafe fn run(
     url: &str,
     auth: &str,
     start: i64,
-    port: Option<deck::Port>,
+    port: Option<&deck::Port>,
     preview: Option<preview::Job>,
+    method: &str,
     report: impl Fn(&'static str, i64, bool),
 ) -> Res<()> {
     let mut dll = null_mut();
-    for path in [
-        r"C:\Program Files\Jellyfin\Jellyfin Media Player\libmpv-2.dll".to_owned(),
-        std::env::current_exe()
-            .unwrap()
-            .with_file_name("libmpv-2.dll")
-            .to_string_lossy()
-            .into_owned(),
-    ] {
+    for path in runtime::paths("libmpv-2.dll") {
         dll = LoadLibraryExW(
-            w(&path).as_ptr(),
+            w(&path.to_string_lossy()).as_ptr(),
             null_mut(),
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
         );
@@ -72,7 +241,9 @@ unsafe fn run(
         }
     }
     if dll.is_null() {
-        return Err("Install Jellyfin Media Player or place libmpv-2.dll beside Luma.".into());
+        return Err(
+            "Luma playback runtime is unavailable. Rerun the Luma installer to repair it.".into(),
+        );
     }
     struct Module(HMODULE);
     impl Drop for Module {
@@ -155,6 +326,7 @@ unsafe fn run(
             ("ytdl", "no"),
             ("load-scripts", "no"),
             ("network-timeout", "8"),
+            ("tls-verify", "yes"),
             ("sw-fast", "yes"),
             ("panscan", "1"),
             (
@@ -257,6 +429,8 @@ unsafe fn run(
         ("vo", if port.is_none() { "null" } else { "gpu-next" }),
         ("title", "Luma"),
         ("idle", "no"),
+        ("network-timeout", "20"),
+        ("tls-verify", "yes"),
         ("start", &format!("{:.3}", start as f64 / 1e7)),
         (
             "http-header-fields",
@@ -293,6 +467,7 @@ unsafe fn run(
     let mut mixer = None;
     let mut stats_visible = false;
     let mut last_stats = -1;
+    let opening = std::time::Instant::now();
     loop {
         if let Some(p) = &port {
             while let Ok(cmd) = p.commands.try_recv() {
@@ -322,6 +497,9 @@ unsafe fn run(
             }
         }
         let e = &*wait(h, 0.075);
+        if !loaded && opening.elapsed().as_secs() >= 45 {
+            break;
+        }
         if e.id == 8 {
             loaded = true;
             get(h, c"duration".as_ptr(), 5, &mut length as *mut _ as _);
@@ -409,7 +587,11 @@ unsafe fn run(
                     4,
                     &mut dropped as *mut _ as _,
                 );
-                let overlay=CString::new(format!("Direct Play   |   {fps:.2} fps   |   {:.1} Mbps   |   {dropped} dropped frames",bitrate/1e6)).unwrap();
+                let overlay = CString::new(format!(
+                    "{method}   |   {fps:.2} fps   |   {:.1} Mbps   |   {dropped} dropped frames",
+                    bitrate / 1e6
+                ))
+                .unwrap();
                 command(
                     h,
                     [
@@ -457,15 +639,15 @@ unsafe fn run(
         report("/Stopped", pos, paused != 0)
     }
     if !loaded || error {
-        Err("Direct Play failed. Check server permissions and file compatibility.".into())
+        Err("Playback failed. Check server permissions and file compatibility.".into())
     } else {
         Ok(())
     }
 }
 #[test]
 fn player_load() {
-    unsafe { run("", "test", 0, None, None, |_, _, _| {}).unwrap() }
+    unsafe { run("", "test", 0, None, None, "DirectPlay", |_, _, _| {}).unwrap() }
 }
 pub fn preview(url: &str, auth: &str, job: preview::Job) -> Res<()> {
-    unsafe { run(url, auth, 0, None, Some(job), |_, _, _| {}) }
+    unsafe { run(url, auth, 0, None, Some(job), "Preview", |_, _, _| {}) }
 }
