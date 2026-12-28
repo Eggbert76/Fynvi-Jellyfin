@@ -14,7 +14,7 @@ A premium, open-source Jellyfin client built in Rust, featuring cinematic visual
 
 </div>
 
-![Fynvi home with fictional demonstration data and original placeholder artwork](docs/paired1440.png)
+![Fynvi home with fictional demonstration data and original placeholder artwork](docs/home.png)
 
 Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated desktop player to a self-hosted Jellyfin server. It is an independent project, not affiliated with Jellyfin.
 
@@ -27,7 +27,7 @@ Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated d
 - Five themes, a responsive settings hub, reduced motion, monitor-aware high-refresh scrolling, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
 - Live server playback activity with playback method and progress, plus embedded Jellyfin administration for administrators.
 
-![Fynvi playback controls](docs/play1440.png)
+![Fynvi 3.0 floating playback console with seek, volume and subtitle controls](docs/player.png)
 
 Screenshots use fictional demonstration data and original placeholder artwork. No films, television episodes or recordings are distributed.
 
