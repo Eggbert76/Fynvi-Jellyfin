@@ -1,0 +1,471 @@
+use super::*;
+use std::ffi::{c_void, CString};
+use windows_sys::Win32::System::LibraryLoader::*;
+type Ptr = *mut c_void;
+#[repr(C)]
+struct Event {
+    id: i32,
+    error: i32,
+    reply: u64,
+    data: Ptr,
+}
+pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<()> {
+    let id = enc(txt(&item, "Id"));
+    let info:Value=serde_json::from_slice(&api.raw(&format!("/Items/{id}/PlaybackInfo?UserId={}",api.user),Some(json!({"UserId":api.user,"StartTimeTicks":start,"EnableDirectPlay":true,"EnableDirectStream":false,"EnableTranscoding":false})))?).map_err(|_|"Invalid playback information")?;
+    let source = &info["MediaSources"][0];
+    let sid = txt(source, "Id");
+    if sid.is_empty() {
+        return Err("No accessible media source for Direct Play".into());
+    }
+    let url = format!(
+        "{}/Videos/{id}/stream?Static=true&MediaSourceId={}&PlaySessionId={}",
+        api.base,
+        enc(sid),
+        enc(txt(&info, "PlaySessionId"))
+    );
+    let (tx, rx) = std::sync::mpsc::channel::<(&'static str, i64, bool)>();
+    let auth = api.auth();
+    let reports = std::thread::spawn(move || {
+        let mut result = Ok(());
+        for (action, pos, paused) in rx {
+            let data = json!({"ItemId":id,"MediaSourceId":info["MediaSources"][0]["Id"],"PlaySessionId":info["PlaySessionId"],"PositionTicks":pos,"IsPaused":paused,"PlayMethod":"DirectPlay","CanSeek":true});
+            result = api
+                .raw(&format!("/Sessions/Playing{action}"), Some(data))
+                .map(|_| ())
+                .map_err(|_| "Could not save playback progress".to_string())
+        }
+        result
+    });
+    let result = unsafe {
+        run(&url, &auth, start, port, None, |a, p, b| {
+            let _ = tx.send((a, p, b));
+        })
+    };
+    drop(tx);
+    let sync = reports.join().map_err(|_| "Progress worker stopped")?;
+    result.and(sync)
+}
+unsafe fn run(
+    url: &str,
+    auth: &str,
+    start: i64,
+    port: Option<deck::Port>,
+    preview: Option<preview::Job>,
+    report: impl Fn(&'static str, i64, bool),
+) -> Res<()> {
+    let mut dll = null_mut();
+    for path in [
+        r"C:\Program Files\Jellyfin\Jellyfin Media Player\libmpv-2.dll".to_owned(),
+        std::env::current_exe()
+            .unwrap()
+            .with_file_name("libmpv-2.dll")
+            .to_string_lossy()
+            .into_owned(),
+    ] {
+        dll = LoadLibraryExW(
+            w(&path).as_ptr(),
+            null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        if !dll.is_null() {
+            break;
+        }
+    }
+    if dll.is_null() {
+        return Err("Install Jellyfin Media Player or place libmpv-2.dll beside Luma.".into());
+    }
+    struct Module(HMODULE);
+    impl Drop for Module {
+        fn drop(&mut self) {
+            unsafe {
+                FreeLibrary(self.0);
+            }
+        }
+    }
+    let _module = Module(dll);
+    macro_rules! func {
+        ($n:literal,$t:ty) => {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, $t>(
+                GetProcAddress(dll, concat!("mpv_", $n, "\0").as_ptr())
+                    .ok_or("Incompatible libmpv")?,
+            )
+        };
+    }
+    let create = func!("create", unsafe extern "C" fn() -> Ptr);
+    let set = func!(
+        "set_option_string",
+        unsafe extern "C" fn(Ptr, *const i8, *const i8) -> i32
+    );
+    let init = func!("initialize", unsafe extern "C" fn(Ptr) -> i32);
+    let command = func!(
+        "command",
+        unsafe extern "C" fn(Ptr, *const *const i8) -> i32
+    );
+    let wait = func!("wait_event", unsafe extern "C" fn(Ptr, f64) -> *const Event);
+    let get = func!(
+        "get_property",
+        unsafe extern "C" fn(Ptr, *const i8, i32, Ptr) -> i32
+    );
+    let destroy = func!("terminate_destroy", unsafe extern "C" fn(Ptr));
+    let h = create();
+    if h.is_null() {
+        return Err("Unable to start mpv".into());
+    }
+    struct Guard(Ptr, unsafe extern "C" fn(Ptr));
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe { (self.1)(self.0) }
+        }
+    }
+    let _guard = Guard(h, destroy);
+    if let Some(job) = preview {
+        #[repr(C)]
+        struct Param(i32, Ptr);
+        let context_create = func!(
+            "render_context_create",
+            unsafe extern "C" fn(*mut Ptr, Ptr, *mut Param) -> i32
+        );
+        let render = func!(
+            "render_context_render",
+            unsafe extern "C" fn(Ptr, *mut Param) -> i32
+        );
+        let free = func!("render_context_free", unsafe extern "C" fn(Ptr));
+        let update = func!("render_context_update", unsafe extern "C" fn(Ptr) -> u64);
+        let async_cmd = func!(
+            "command_async",
+            unsafe extern "C" fn(Ptr, u64, *const *const i8) -> i32
+        );
+        for (k, v) in [
+            ("config", "no"),
+            ("vo", "libmpv"),
+            (
+                "start",
+                if job.sample.load(std::sync::atomic::Ordering::Relaxed) {
+                    "3%"
+                } else {
+                    "0"
+                },
+            ),
+            ("demuxer-max-bytes", "16MiB"),
+            ("hwdec", "auto-copy"),
+            ("audio", "no"),
+            ("sub", "no"),
+            ("osc", "no"),
+            ("osd-level", "0"),
+            ("ytdl", "no"),
+            ("load-scripts", "no"),
+            ("network-timeout", "8"),
+            ("sw-fast", "yes"),
+            ("panscan", "1"),
+            (
+                "http-header-fields",
+                &format!("Authorization: {}", auth.replace(',', "\\,")),
+            ),
+        ] {
+            if set(
+                h,
+                CString::new(k).unwrap().as_ptr(),
+                CString::new(v).unwrap().as_ptr(),
+            ) < 0
+                && matches!(k, "vo" | "audio" | "http-header-fields")
+            {
+                return Err(format!("Unsupported option {k}"));
+            }
+        }
+        if init(h) < 0 {
+            return Err("Preview unavailable".into());
+        }
+        let mut ctx = null_mut();
+        let mut params = [Param(1, c"sw".as_ptr() as Ptr), Param(0, null_mut())];
+        if context_create(&mut ctx, h, params.as_mut_ptr()) < 0 {
+            return Err("Software rendering unavailable".into());
+        }
+        struct Context(Ptr, unsafe extern "C" fn(Ptr));
+        impl Drop for Context {
+            fn drop(&mut self) {
+                unsafe { (self.1)(self.0) }
+            }
+        }
+        let _ctx = Context(ctx, free);
+        let url = CString::new(url).map_err(|_| "Invalid preview URL")?;
+        if async_cmd(h, 1, [c"loadfile".as_ptr(), url.as_ptr(), null()].as_ptr()) < 0 {
+            return Err("Could not open preview".into());
+        }
+        let mut size = [preview::W, preview::H];
+        let mut stride = preview::W as usize * 4;
+        let mut pixels = vec![0u32; (preview::W * preview::H) as usize];
+        let mut args = [
+            Param(17, size.as_mut_ptr() as Ptr),
+            Param(18, c"bgr0".as_ptr() as Ptr),
+            Param(19, &mut stride as *mut _ as Ptr),
+            Param(20, pixels.as_mut_ptr() as Ptr),
+            Param(0, null_mut()),
+        ];
+        let begin = std::time::Instant::now();
+        let mut last = begin;
+        let mut loaded = false;
+        while !job.stopped() && begin.elapsed().as_secs() < 45 {
+            let event = &*wait(h, 0.008);
+            match event.id {
+                1 | 7 => break,
+                8 => loaded = true,
+                _ => {}
+            }
+            if !loaded && begin.elapsed().as_secs() > 12 {
+                break;
+            }
+            if update(ctx) & 1 != 0 {
+                if render(ctx, args.as_mut_ptr()) < 0 {
+                    break;
+                }
+                if loaded && last.elapsed().as_millis() >= 28 {
+                    last = std::time::Instant::now();
+                    match job.frames.try_send(pixels.clone()) {
+                        Ok(()) => job.sent.store(true, std::sync::atomic::Ordering::Relaxed),
+                        Err(TrySendError::Disconnected(_)) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if let Some(p) = &port {
+        if p.wid == 0
+            || IsWindow(p.wid as HWND) == 0
+            || set(
+                h,
+                c"wid".as_ptr(),
+                CString::new(p.wid.to_string()).unwrap().as_ptr(),
+            ) < 0
+        {
+            return Err("Embedded playback unavailable. Check your libmpv installation.".into());
+        }
+    } else if !cfg!(test) {
+        return Err("No playback surface".into());
+    }
+    for (k, v) in [
+        ("config", "no"),
+        ("input-default-bindings", "no"),
+        ("input-vo-keyboard", "no"),
+        ("osc", "no"),
+        ("input-cursor", "no"),
+        ("osd-level", "1"),
+        ("volume-max", "100"),
+        ("hwdec", "auto"),
+        ("vo", if port.is_none() { "null" } else { "gpu-next" }),
+        ("title", "Luma"),
+        ("idle", "no"),
+        ("start", &format!("{:.3}", start as f64 / 1e7)),
+        (
+            "http-header-fields",
+            &format!("Authorization: {}", auth.replace(',', "\\,")),
+        ),
+    ] {
+        if set(
+            h,
+            CString::new(k).unwrap().as_ptr(),
+            CString::new(v).unwrap().as_ptr(),
+        ) < 0
+            && matches!(k, "http-header-fields" | "start" | "vo")
+        {
+            return Err(format!("Unsupported mpv option {k}"));
+        }
+    }
+    if init(h) < 0 {
+        return Err("Could not initialise mpv".into());
+    }
+    if url.is_empty() {
+        return Ok(());
+    }
+    let url = CString::new(url).map_err(|_| "Invalid stream address")?;
+    if command(h, [c"loadfile".as_ptr(), url.as_ptr(), null()].as_ptr()) < 0 {
+        return Err("Could not open video".into());
+    }
+    let mut pos = start;
+    let mut loaded = false;
+    let mut last = std::time::Instant::now();
+    let mut paused = 0i32;
+    let mut error = false;
+    let mut sent = -1;
+    let mut length = 0f64;
+    let mut mixer = None;
+    let mut stats_visible = false;
+    let mut last_stats = -1;
+    loop {
+        if let Some(p) = &port {
+            while let Ok(cmd) = p.commands.try_recv() {
+                if cmd == "stats" {
+                    stats_visible = !stats_visible;
+                    last_stats = -1;
+                    if !stats_visible {
+                        command(
+                            h,
+                            [c"show-text".as_ptr(), c"".as_ptr(), c"1".as_ptr(), null()].as_ptr(),
+                        );
+                    }
+                    continue;
+                }
+                if cmd == "stop" {
+                    if loaded {
+                        report("/Stopped", pos, paused != 0)
+                    }
+                    return Ok(());
+                }
+                let parts: Vec<_> = cmd
+                    .split_whitespace()
+                    .map(|s| CString::new(s).unwrap())
+                    .collect();
+                let args: Vec<_> = parts.iter().map(|s| s.as_ptr()).chain([null()]).collect();
+                command(h, args.as_ptr());
+            }
+        }
+        let e = &*wait(h, 0.075);
+        if e.id == 8 {
+            loaded = true;
+            get(h, c"duration".as_ptr(), 5, &mut length as *mut _ as _);
+            if let Some(p) = &port {
+                let read = func!(
+                    "get_property_string",
+                    unsafe extern "C" fn(Ptr, *const i8) -> *mut i8
+                );
+                let free = func!("free", unsafe extern "C" fn(Ptr));
+                let prop = |s: &str| {
+                    let ptr = read(h, CString::new(s).unwrap().as_ptr());
+                    if ptr.is_null() {
+                        return String::new();
+                    }
+                    let result = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                    free(ptr as _);
+                    result
+                };
+                let mut tracks = vec![];
+                for i in 0..prop("track-list/count")
+                    .parse::<usize>()
+                    .unwrap_or(0)
+                    .min(128)
+                {
+                    let val = |key: &str| prop(&format!("track-list/{i}/{key}"));
+                    let kind = val("type");
+                    if matches!(kind.as_str(), "audio" | "sub") {
+                        if let Ok(id) = val("id").parse::<i64>() {
+                            tracks.push(deck::Track::new(
+                                kind == "audio",
+                                id,
+                                &val("lang"),
+                                &val("title"),
+                                &val("codec"),
+                                &val("audio-channels"),
+                                val("forced") == "yes",
+                            ));
+                        }
+                    }
+                }
+                let stats = format!(
+                    "{} x {}    {}   {} fps    {}    {}",
+                    prop("width"),
+                    prop("height"),
+                    prop("video-format"),
+                    prop("container-fps"),
+                    prop("audio-codec-name"),
+                    prop("hwdec-current")
+                );
+                let _ = p.updates.send(Msg::Tracks(tracks, stats));
+            }
+            report("", pos, false)
+        }
+        if e.id == 7 || e.id == 1 {
+            if e.id == 7 && !e.data.is_null() {
+                let reason = *(e.data as *const i32);
+                error = reason == 4;
+                if reason == 0 {
+                    if let Some(p) = &port {
+                        let _ = p.updates.send(Msg::Ended);
+                    }
+                    let mut duration = 0f64;
+                    if get(h, c"duration".as_ptr(), 5, &mut duration as *mut _ as _) == 0 {
+                        pos = (duration * 1e7) as i64
+                    }
+                }
+            }
+            break;
+        }
+        if loaded {
+            let mut time = 0f64;
+            if get(h, c"time-pos".as_ptr(), 5, &mut time as *mut _ as _) == 0 {
+                pos = (time * 1e7) as i64
+            }
+            if stats_visible && last_stats != pos / 10_000_000 {
+                last_stats = pos / 10_000_000;
+                let mut fps = 0f64;
+                let mut bitrate = 0f64;
+                let mut dropped = 0i64;
+                get(h, c"estimated-vf-fps".as_ptr(), 5, &mut fps as *mut _ as _);
+                get(h, c"video-bitrate".as_ptr(), 5, &mut bitrate as *mut _ as _);
+                get(
+                    h,
+                    c"frame-drop-count".as_ptr(),
+                    4,
+                    &mut dropped as *mut _ as _,
+                );
+                let overlay=CString::new(format!("Direct Play   |   {fps:.2} fps   |   {:.1} Mbps   |   {dropped} dropped frames",bitrate/1e6)).unwrap();
+                command(
+                    h,
+                    [
+                        c"show-text".as_ptr(),
+                        overlay.as_ptr(),
+                        c"60000".as_ptr(),
+                        null(),
+                    ]
+                    .as_ptr(),
+                );
+            }
+            if let Some(p) = &port {
+                let mut level = 100f64;
+                let mut mute = 0i32;
+                let mut aid = 0i64;
+                let mut sid = 0i64;
+                get(h, c"volume".as_ptr(), 5, &mut level as *mut _ as _);
+                get(h, c"mute".as_ptr(), 3, &mut mute as *mut _ as _);
+                get(h, c"aid".as_ptr(), 4, &mut aid as *mut _ as _);
+                get(h, c"sid".as_ptr(), 4, &mut sid as *mut _ as _);
+                let level = level.round().clamp(0., 100.) as i32;
+                let next = Some((level, mute, aid, sid));
+                if mixer != next {
+                    mixer = next;
+                    let _ = p.updates.send(Msg::Mixer(level, mute != 0, aid, sid));
+                }
+            }
+            let before = paused;
+            get(h, c"pause".as_ptr(), 3, &mut paused as *mut _ as _);
+            if sent != pos / 10_000_000 || before != paused {
+                sent = pos / 10_000_000;
+                if let Some(p) = &port {
+                    let _ = p
+                        .updates
+                        .send(Msg::Time(pos, (length * 1e7) as i64, paused != 0));
+                }
+            }
+            if before != paused || last.elapsed().as_secs() >= 5 {
+                last = std::time::Instant::now();
+                report("/Progress", pos, paused != 0)
+            }
+        }
+    }
+    if loaded {
+        report("/Stopped", pos, paused != 0)
+    }
+    if !loaded || error {
+        Err("Direct Play failed. Check server permissions and file compatibility.".into())
+    } else {
+        Ok(())
+    }
+}
+#[test]
+fn player_load() {
+    unsafe { run("", "test", 0, None, None, |_, _, _| {}).unwrap() }
+}
+pub fn preview(url: &str, auth: &str, job: preview::Job) -> Res<()> {
+    unsafe { run(url, auth, 0, None, Some(job), |_, _, _| {}) }
+}

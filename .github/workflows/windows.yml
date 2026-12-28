@@ -1,0 +1,43 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Compile release
+        run: cargo build --release --locked
+      - name: Compile tests
+        run: cargo test --release --locked --no-run
+      - name: Run tests without external playback runtimes
+        shell: pwsh
+        run: |
+          foreach ($test in @('server::paths','server::separate_rows','web::server_path','ui::title_fields','deck::metadata','context::resume_update_only_writes_position')) {
+            cargo test --release --locked $test -- --exact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build MSI
+        shell: pwsh
+        run: .\installer.ps1
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Luma-Windows-x64
+          path: outputs/*-Setup.msi
+          if-no-files-found: error

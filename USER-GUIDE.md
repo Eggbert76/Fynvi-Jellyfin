@@ -1,0 +1,64 @@
+# Luma 2.0.3 — User guide
+
+Open Luma-2.0.3-Setup.msi, select Install, then open Luma from Start. The per-user installer places Luma.exe under %LOCALAPPDATA%\Programs\Luma. Use Windows Settings > Apps > Installed apps to uninstall. Your existing session, watchlist, settings and artwork cache live separately under %LOCALAPPDATA%\Luma and are preserved. The old portable exe remains wherever you saved it. This independent Windows client is unsigned. It uses the libmpv-2.dll already installed in C:\Program Files\Jellyfin\Jellyfin Media Player. Leave that installation in place. If absent, Luma can load a compatible x64 libmpv-2.dll beside the executable. No player DLL is redistributed.
+
+Enter the Jellyfin root address, including its scheme and port, for example http://192.168.1.50:8096. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names and IPv4 addresses work. Reverse proxy subpaths are supported.
+
+Luma saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Luma\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Luma and remove this file. No password is saved to disk by Luma.
+
+
+## Version 2.0.3
+
+Seerr is optional and has no default server address. Configure your own address in More settings.
+
+## Version 2.0.2
+
+Normal maximization respects the monitor work area, leaving the taskbar visible. Restored windows request subtle native Windows 11 rounded corners, while fullscreen video uses the full screen.
+
+## Version 2.0.1
+
+Right-click a card or click the three dots on Continue Watching. Use Up and Down, Enter or Escape. Remove from Continue Watching clears the saved position on your Jellyfin account. Mark as watched and Mark as unwatched are separate actions. Play all from here queues the rest of the loaded Continue Watching row. More in Jellyfin Web opens the item in the embedded web client for server-specific actions, which can require a separate sign-in. A single set of caption buttons appears during browsing and Windows handles the title bar in windowed playback.
+
+## Version 2.0
+
+Use the gear to choose Obsidian, Aurora, Ember, Midnight or Sakura. More settings still lets you override the accent. Reduced motion turns off the startup animation, hover scaling, animated placeholders, page and pause fades, automatic title rotation and episode hover clips. Switch off Autoplay separately to stop the main preview. The integrated title strip is for browsing. Drag empty space near the top to move the window. Playback uses standard Windows borders in windowed mode.
+
+Open a series to browse seasons. Leave the pointer over an available episode for about half a second to play a silent inline sample. Episode previews can reveal plot details. Cast portraits and format badges depend on Jellyfin metadata. Pause outside the compact player to see the logo or title, episode, time remaining and estimated finish. These estimates assume playback resumes now.
+
+Build the Windows x64 installer by running cargo build --release --locked and then .\installer.ps1 from PowerShell with makecab and Windows Installer available. The optional updater uses a detached publisher signature, separate from Windows Authenticode. The GitHub MSI itself is unsigned.
+
+## Home
+
+On Home, a silent background video loads behind the title. A local trailer or theme video takes priority unless Jellyfin reports zero local trailers. Otherwise the preview starts 3% into a film or an available regular episode. This can use the full Direct Play bitrate. Previews never report watch progress. The filmstrip shows the selected title and its 30-second progress. Click another thumbnail or use Left and Right. While scrolling the last composed frame moves with the page. The current frame returns when scrolling settles. With autoplay enabled, rotation advances after about 30 seconds of display when idle. Stop the preview to hold a title. If no video is available the title remains on a dark background. The navigation becomes frosted as the page moves.
+
+Choose Explore to pick a random unwatched film, open your local watchlist or use Seerr. The small screen layout may show a globe icon. Ctrl+F focuses search. Enter searches Jellyfin. F5 refreshes and Escape goes back. Use Page Up and Page Down or the wheel to scroll. Click a Continue Watching play button to resume immediately. Other cards open details.
+
+Home loads recommendations from Jellyfin Similar using a recently played title. Separate film, series, new episode and favourite rows depend on what the account can access. Open a show to choose a season and browse episodes horizontally. The Cast tab opens biographies and matching titles. Similar shows recommendations. Favourite changes your Jellyfin account. Watchlist is local to this Windows profile and Jellyfin account. Badges reflect server metadata, including Atmos only when labelled in the audio streams. They do not confirm the active display mode or sound output.
+
+## Playback
+
+In fullscreen and mini-player mode the translucent controls slide down after 2.6 seconds of inactivity, including while paused. Move the mouse or use a playback shortcut to bring them back. Track selection and slider drags keep the controls open. The normal window keeps a docked bar. With enough space and a known duration, Finishes at shows the local 24-hour finish time assuming normal playback from the current position. Drag the timeline to preview a different finish time. Double-click or press F or F11 for fullscreen. Press P to toggle a compact always-on-top player using the same window. Escape restores the window first. Q stops and returns to the library. Use Space to pause, Left and Right to skip ten seconds, Up and Down for volume and M to mute. Hover the timeline for a time and a thumbnail when the server supplies Trickplay sheets. Click or drag the timeline to seek. Drag the volume slider or use the wheel to adjust sound. Click the speaker to mute. The waveform and caption icons open the Audio and Subtitles panel. Scroll through tracks or use Left and Right to switch tabs, Up and Down to highlight a track, Enter to select and Escape to dismiss. Select Off to hide subtitles. A and J cycle tracks. I toggles playback statistics. S skips the current intro, recap or credits when the server returns a matching media segment. Skipping and thumbnail previews require server data.
+
+At natural episode end an eight-second countdown offers Play now or Cancel if another regular episode was found. Enter starts that episode and Escape cancels. Manual stops do not advance. Luma requests hardware decoding and uses Direct Play with the first source. There is no transcoding fallback or automatic HDR display switching. External subtitle files may not appear. Playback progress is reported on start, pause changes, approximately every five seconds and stop.
+
+The Windows taskbar preview provides back ten seconds, pause or play and forward ten seconds. With Luma focused, the first XInput controller uses the D-pad to navigate, A to select, B to return and shoulder buttons to page. In playback use A for pause, B to return, D-pad to seek or adjust volume, Start for fullscreen, X for skip and Y for subtitles. Native menus, sign-in and web pages may need the keyboard or mouse.
+
+## Settings and services
+
+The gear opens Settings. More settings includes five accent colours, preview rotation, automatic next episode, controller and GPU presentation switches, Seerr address, Discord application ID and automatic update folder. Direct2D presents the native interface on supported hardware. Layout, gradients, text and preview composition still use CPU rendering. GDI handles unsupported devices, resizing and text entry.
+
+Set your own Seerr address under More settings before opening Seerr. Type a title in search and choose Explore then Search or request in Seerr. Use Seerr requests to review availability and download progress exposed by your installation. Seerr controls login, requests, permissions and progress. Luma does not receive your Seerr API key or submit requests automatically. Your PC needs network access to your configured Seerr server and a trusted certificate.
+
+Open Jellyfin Web through Settings or F6. Back to Luma or F6 returns from either web view. Web playback uses the server web player. WebView2 and the x64 Microsoft WebView2Loader.dll are needed. Place a trusted x64 loader beside Luma if needed. Each web view has a separate browser profile. Sign out of each independently.
+
+Discord Rich Presence is off by default. Enter a Discord application ID under More settings to share the title and pause state with the desktop Discord client on subsequent playback. Clear the field to disable it. This does not require a Discord user token.
+
+Luma keeps settings, watchlist metadata, browser profiles and cached images under %LOCALAPPDATA%\Luma. The artwork cache reuses files for seven days and prunes toward 256 MiB per account on the first new cache write of a session. Native sign-out clears the session token. The cache and preferences remain. Close Luma before removing those files.
+
+## Optional automatic updates
+
+No public release server is configured. Point Automatic update folder at an absolute local or shared directory containing Luma-X.Y.Z.exe and its matching Luma-X.Y.Z.exe.sig. At launch Luma checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
+
+Build with stable Rust targeting x86_64-pc-windows-msvc and the Windows SDK. Use cargo build --release --locked and cargo test --release --locked. Tests need the media and web runtimes. Set LUMA_BENCH=1 to include synthetic Home scroll timing. LUMA_SIGNED_TEST can point at a matching release executable with its adjacent signature to exercise the signature checks.
+
+The source includes the public verification key and the signing script. The private key stays in the publisher workspace under work\publisher.dpapi protected by Windows DPAPI. Keep it private. Future builds in that workspace can be signed with .\sign-release.ps1 -Exe <path> -Version X.Y.Z. A new publisher must initialise a separate key pair in a separate source tree without an existing public key before compiling the first release. Existing builds will only trust their original key.

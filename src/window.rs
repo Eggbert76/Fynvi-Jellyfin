@@ -1,0 +1,1015 @@
+use super::*;
+use windows_sys::Win32::UI::HiDpi::*;
+thread_local! {static CUSTOM:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(h: HWND, attr: u32, data: *const u32, n: u32) -> i32;
+}
+// Native Windows 11 compositing preserves the resize border, shadows and
+// child video surfaces. Older Windows versions can ignore this preference.
+pub unsafe fn corners(h: HWND) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUNDSMALL: u32 = 3;
+    let preference = if GetWindowLongW(h, GWL_STYLE) as u32 & WS_POPUP != 0 {
+        DWMWCP_DONOTROUND
+    } else {
+        DWMWCP_ROUNDSMALL
+    };
+    DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, 4);
+}
+unsafe fn work_area(h: HWND) -> Option<MONITORINFO> {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) != 0)
+        .then_some(info)
+}
+unsafe fn custom_top_level(h: HWND) -> bool {
+    CUSTOM.get() && GetWindowLongW(h, GWL_STYLE) as u32 & (WS_CHILD | WS_POPUP) == 0
+}
+pub unsafe fn frame_mode(h: HWND, custom: bool) {
+    if CUSTOM.replace(custom) != custom {
+        let flags = GetWindowLongW(h, GWL_STYLE) as u32;
+        let flags = if custom {
+            flags & !WS_CAPTION
+        } else {
+            flags | WS_CAPTION
+        };
+        SetWindowLongW(h, GWL_STYLE, flags as i32);
+        SetWindowPos(
+            h,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+        if custom_top_level(h) && IsZoomed(h) != 0 {
+            if let Some(info) = work_area(h) {
+                let r = info.rcWork;
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+    corners(h);
+}
+unsafe fn caption(h: HWND, dc: HDC, w: i32) {
+    if !CUSTOM.get() {
+        return;
+    }
+    let d = Brush(dc);
+    let mut pt = POINT::default();
+    GetCursorPos(&mut pt);
+    ScreenToClient(h, &mut pt);
+    for i in 0..3 {
+        let r = [w - 120 + i * 40, 0, 40, 32];
+        if inside(r, (pt.x, pt.y)) {
+            d.panel(r, if i == 2 { 0xc33c50 } else { 0x323944 }, 8);
+        }
+        d.glyph(
+            r,
+            [
+                0xe921,
+                if IsZoomed(h) != 0 { 0xe923 } else { 0xe922 },
+                0xe8bb,
+            ][i as usize],
+            12,
+            FG,
+        );
+    }
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, p: usize, l: isize) -> isize {
+    match m {
+        WM_NCCALCSIZE if CUSTOM.get() => 0,
+        WM_NCHITTEST if CUSTOM.get() => {
+            let mut pt = POINT {
+                x: l as i16 as i32,
+                y: (l >> 16) as i16 as i32,
+            };
+            ScreenToClient(h, &mut pt);
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            let (x, y) = (pt.x, pt.y);
+            if IsZoomed(h) == 0 {
+                let code = match (x < 6, x >= r.right - 6, y < 6, y >= r.bottom - 6) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTCLIENT,
+                };
+                if code != HTCLIENT {
+                    return code as isize;
+                }
+            }
+            if x >= r.right - 120 && y < 32 {
+                return HTCLIENT as isize;
+            }
+            let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<View>;
+            if y < 74 && !ptr.is_null() {
+                if let Ok(v) = (*ptr).try_borrow() {
+                    if !v.ui.hits.iter().any(|(r, _)| inside(*r, (x, y)))
+                        && (v.ui.api.is_some() || y < 40)
+                    {
+                        return HTCAPTION as isize;
+                    }
+                }
+            }
+            HTCLIENT as isize
+        }
+        WM_CLOSE => {
+            PostMessageW(h, WM_APP + 1, 0, 0);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        WM_COMMAND if (p >> 16) == 0x1800 && matches!(p & 65535, 9032 | 9037 | 9039) => {
+            PostMessageW(h, WM_APP + 8, (p & 65535) - 9000, 0);
+            0
+        }
+        WM_GETMINMAXINFO => {
+            if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 360, y: 280 };
+                return 0;
+            }
+            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 952, y: 598 };
+            if custom_top_level(h) {
+                if let Some(info) = work_area(h) {
+                    let bounds = &mut *(l as *mut MINMAXINFO);
+                    // Unlike fullscreen, a borderless maximized window must
+                    // occupy the monitor's work area, not its entire bounds.
+                    bounds.ptMaxPosition = POINT {
+                        x: info.rcWork.left - info.rcMonitor.left,
+                        y: info.rcWork.top - info.rcMonitor.top,
+                    };
+                    bounds.ptMaxSize = POINT {
+                        x: info.rcWork.right - info.rcWork.left,
+                        y: info.rcWork.bottom - info.rcWork.top,
+                    };
+                }
+            }
+            0
+        }
+        WM_CTLCOLOREDIT => {
+            SetTextColor(p as _, rgb(FG));
+            SetBkColor(p as _, rgb(PANEL));
+            SetDCBrushColor(p as _, rgb(PANEL));
+            GetStockObject(DC_BRUSH) as _
+        }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            repaint(h, dc, false);
+            EndPaint(h, &ps);
+            0
+        }
+        WM_SIZE => {
+            if p != SIZE_MINIMIZED as usize {
+                repaint(h, null_mut(), false);
+            }
+            0
+        }
+        WM_ENTERSIZEMOVE => {
+            RESIZING.set(true);
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            RESIZING.set(false);
+            repaint(h, null_mut(), true);
+            0
+        }
+        WM_NCDESTROY => {
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            DefWindowProcW(h, m, p, l)
+        }
+        _ => DefWindowProcW(h, m, p, l),
+    }
+}
+pub unsafe fn launch() {
+    use windows_sys::Win32::System::Com::*;
+    let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    let mut gd = 0;
+    let input = gp::GdiplusStartupInput {
+        GdiplusVersion: 1,
+        ..Default::default()
+    };
+    gp::GdiplusStartup(&mut gd, &input, null_mut());
+    let inst = GetModuleHandleW(null());
+    let class = w("LumaWindow");
+    let wc = WNDCLASSW {
+        hInstance: inst,
+        hIcon: LoadIconW(inst, 1 as _),
+        lpszClassName: class.as_ptr(),
+        lpfnWndProc: Some(proc),
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    let h = CreateWindowExW(
+        0,
+        class.as_ptr(),
+        w("Luma").as_ptr(),
+        (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        1180.min(GetSystemMetrics(SM_CXSCREEN) - 40),
+        774.min(GetSystemMetrics(SM_CYSCREEN) - 65),
+        null_mut(),
+        null_mut(),
+        inst,
+        null(),
+    );
+    if cfg!(test) {
+        assert!(!h.is_null());
+    }
+    if h.is_null() {
+        return;
+    }
+    // Windows supplies WS_CAPTION when creating an overlapped window.
+    // Apply our frame after creation, before the first show.
+    frame_mode(h, true);
+    DwmSetWindowAttribute(h, 20, &1, 4);
+    DwmSetWindowAttribute(h, 35, &rgb(BG), 4);
+    let f = font(17, false);
+    let edits = std::array::from_fn(|i| {
+        let e = CreateWindowExW(
+            0,
+            w("EDIT").as_ptr(),
+            w(if i == 0 { "http://" } else { "" }).as_ptr(),
+            WS_CHILD
+                | WS_TABSTOP
+                | ES_AUTOHSCROLL as u32
+                | if i == 2 { ES_PASSWORD as _ } else { 0 },
+            0,
+            0,
+            1,
+            1,
+            h,
+            null_mut(),
+            inst,
+            null(),
+        );
+        SendMessageW(e, WM_SETFONT, f as _, 0);
+        SendMessageW(e, 0x00c5, 1024, 0);
+        e
+    });
+    SendMessageW(
+        edits[3],
+        0x1501,
+        1,
+        w("Search titles   Ctrl+F").as_ptr() as _,
+    );
+    let (tx, rx) = channel();
+    let mut u = Ui {
+        hub: Default::default(),
+        reels: Vec::new(),
+        hero_cache: None,
+        scroll_clock: None,
+        prefs: session::prefs(),
+        preview: Default::default(),
+        web_home: None,
+        spotlight: None,
+        settings: false,
+        feature: 0,
+        offsets: Default::default(),
+        target: 0,
+        hover: 0.,
+        deck: None,
+        edits,
+        tx,
+        rx,
+        api: None,
+        stack: vec![],
+        sections: vec![],
+        detail: None,
+        scroll: 0,
+        limit: 0,
+        busy: false,
+        status: String::new(),
+        mouse: (-1, -1),
+        hits: vec![],
+        art: Default::default(),
+        gen: 0,
+        jobs: 0,
+        sky: Image::dusk(),
+    };
+    if !cfg!(test) {
+        if let Some(api) = session::load() {
+            u.api = Some(api);
+            u.action(Act::Go(Page::Home));
+        }
+    }
+    let mut first = u.api.is_none();
+    let dc = GetDC(h);
+    let buffer = Surface::new(dc);
+    ReleaseDC(h, dc);
+    let state = Box::new(RefCell::new(View {
+        ui: u,
+        buffer,
+        desktop: Default::default(),
+    }));
+    SetWindowLongPtrW(h, GWLP_USERDATA, (&*state as *const RefCell<View>) as isize);
+    if !cfg!(test) {
+        if !style::reduced() {
+            state.borrow_mut().ui.hub.fx.startup = Some(std::time::Instant::now());
+        }
+        ShowWindow(h, SW_SHOW);
+        UpdateWindow(h);
+        PostMessageW(h, WM_APP, 0, 0);
+    } else {
+        PostMessageW(h, WM_APP, 0, 0);
+    }
+    SetTimer(h, 1, 10, None);
+
+    let mut m = MSG::default();
+
+    while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+        let mut guard = state.borrow_mut();
+        if m.message == WM_TIMER && m.hwnd == h {
+            let View { desktop, ui, .. } = &mut *guard;
+            desktop.update(h, ui);
+        }
+        let u = &mut guard.ui;
+        let mut draw = true;
+        let mut banner = false;
+        if m.hwnd != h && u.web_home.is_some() && !(m.message == WM_KEYDOWN && m.wParam == 117) {
+            drop(guard);
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+            continue;
+        }
+        if u.web_home.is_some() && m.hwnd == h && m.message == WM_KEYDOWN && m.wParam != 117 {
+            drop(guard);
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+            continue;
+        }
+        if CUSTOM.get() && m.hwnd == h && matches!(m.message, WM_LBUTTONUP | WM_MOUSEMOVE) {
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            let x = m.lParam as i16 as i32;
+            let y = (m.lParam >> 16) as i16 as i32;
+            let over = x >= r.right - 120 && y < 32;
+            if m.message == WM_LBUTTONUP && over {
+                let cmd = if x >= r.right - 40 {
+                    SC_CLOSE
+                } else if x < r.right - 80 {
+                    SC_MINIMIZE
+                } else if IsZoomed(h) != 0 {
+                    SC_RESTORE
+                } else {
+                    SC_MAXIMIZE
+                };
+                PostMessageW(h, WM_SYSCOMMAND, cmd as usize, 0);
+                continue;
+            }
+            if m.message == WM_MOUSEMOVE && (over || u.mouse.0 >= r.right - 120 && u.mouse.1 < 32) {
+                let dc = GetDC(h);
+                BitBlt(
+                    dc,
+                    r.right - 120,
+                    0,
+                    120,
+                    32,
+                    guard.buffer.dc,
+                    r.right - 120,
+                    0,
+                    SRCCOPY,
+                );
+                caption(h, dc, r.right);
+                ReleaseDC(h, dc);
+            }
+        }
+        let u = &mut guard.ui;
+        match m.message {
+            code if u.hub.ctx.popup.is_some()
+                && m.hwnd == h
+                && matches!(
+                    code,
+                    WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN | WM_MOUSEWHEEL
+                ) =>
+            {
+                draw = u.popup_input(
+                    code,
+                    m.wParam,
+                    (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32),
+                );
+            }
+            WM_RBUTTONUP if m.hwnd == h && u.deck.is_none() => {
+                SetFocus(h);
+                u.popup_at((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32));
+            }
+            WM_KEYDOWN
+                if m.hwnd == h
+                    && u.deck.is_none()
+                    && (m.wParam == 93 || m.wParam == 121 && GetKeyState(16) < 0) =>
+            {
+                u.popup_at(u.mouse);
+            }
+            WM_KEYDOWN if m.wParam == 117 && u.api.is_some() && u.deck.is_none() => {
+                u.action(Act::WebHome)
+            }
+            WM_TIMER if m.hwnd == h && u.web_home.is_some() => {
+                draw = u.poll();
+                let mut rc = RECT::default();
+                GetClientRect(h, &mut rc);
+                if IsIconic(h) == 0
+                    && !u
+                        .web_home
+                        .as_mut()
+                        .unwrap()
+                        .tick([0, 46, rc.right, rc.bottom - 46])
+                {
+                    u.web_home = None;
+                    u.status = "Unable to start Jellyfin Web. Check the WebView2 runtime.".into();
+                    draw = true;
+                }
+            }
+            WM_APP if m.hwnd == h => {}
+            WM_TIMER if m.hwnd == h => {
+                draw = u.poll();
+                if u.deck.is_none() && u.hub.pending.is_none() && u.hub.ctx.popup.is_none() {
+                    draw |= u.animate();
+                    let inline = u
+                        .hub
+                        .fx
+                        .hovered
+                        .clone()
+                        .filter(|(_, t, _)| t.elapsed().as_millis() > 550 && IsIconic(h) == 0);
+                    if let (Some((v, _, _)), Some(api)) = (inline, u.api.as_ref()) {
+                        let fx = &mut u.hub.fx;
+                        fx.inline.select(&v);
+                        if fx.inline.tick(api) {
+                            draw = true;
+                        }
+                    } else {
+                        if u.hub.fx.inline.selected() {
+                            u.hub.fx.inline.clear();
+                            draw = true;
+                        }
+                        if u.spotlight.is_some() && IsIconic(h) == 0 {
+                            if let Some((_, v, _, _)) = &u.spotlight {
+                                u.preview.select(v);
+                            }
+                            if let Some(api) = &u.api {
+                                let had = u.preview.available;
+                                let paused = u.preview.paused;
+                                let update = u.preview.tick(api);
+                                if update && !u.scrolling() {
+                                    if draw
+                                        || !had
+                                        || u.hub.fx.transition.is_some()
+                                        || paused != u.preview.paused
+                                    {
+                                        draw = true
+                                    } else {
+                                        banner = true;
+                                    }
+                                }
+                            }
+                        } else if !u.preview.paused && u.preview.selected() {
+                            draw |= u.preview.available;
+                            u.preview.clear();
+                        }
+                    }
+                }
+                if let Some(d) = &mut u.deck {
+                    draw |= d.tick();
+                }
+            }
+            WM_MOUSEWHEEL if u.deck.is_some() => {
+                u.deck.as_mut().unwrap().wheel((m.wParam >> 16) as i16)
+            }
+            WM_LBUTTONDOWN if u.deck.is_some() && m.hwnd == h => {
+                u.deck
+                    .as_mut()
+                    .unwrap()
+                    .press(m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+            }
+            code if code == WM_APP + 8 => {
+                if let Some(d) = u.deck.as_mut() {
+                    d.key(m.wParam)
+                }
+            }
+            WM_KEYDOWN if u.deck.is_some() => {
+                if m.lParam & (1 << 30) == 0 || matches!(m.wParam, 37..=40) {
+                    u.deck.as_mut().unwrap().key(m.wParam)
+                }
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if u.deck.is_some() && m.hwnd == h => {
+                let d = u.deck.as_mut().unwrap();
+                if m.message == WM_MOUSEMOVE {
+                    let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+                    draw = d.point(pt);
+                } else {
+                    d.click(m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32)
+                }
+            }
+            code if code == WM_APP + 1 && m.hwnd == h && u.deck.is_none() => {
+                DestroyWindow(h);
+                continue;
+            }
+            code if code == WM_APP + 1 && m.hwnd == h && u.deck.is_some() => {
+                let d = u.deck.as_mut().unwrap();
+                d.closing = true;
+                d.key(81);
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if m.hwnd == h => {
+                let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+                let hit = |p| {
+                    u.hits.iter().rev().position(|(r, _)| {
+                        inside(*r, p)
+                            && (p.1 >= 77
+                                || r[1] < 77 && r[1] >= 0 && r[1] + r[3] <= 77
+                                || u.api.is_none()
+                                || u.detail.is_some())
+                    })
+                };
+                let idx = hit(pt);
+                u.hub.last_move = std::time::Instant::now();
+                draw = std::mem::take(&mut u.hub.hidden) || idx != hit(u.mouse);
+                if draw {
+                    u.hover = 0.;
+                }
+                u.mouse = pt;
+                SetCursor(LoadCursorW(
+                    null_mut(),
+                    if idx.is_some() { IDC_HAND } else { IDC_ARROW },
+                ));
+                if m.message == WM_LBUTTONUP {
+                    if GetFocus() == edits[3] {
+                        SetFocus(h);
+                        draw = true;
+                    }
+                    if let Some(i) = idx {
+                        let a = u.hits.iter().rev().nth(i).unwrap().1.clone();
+                        SetFocus(h);
+                        u.action(a);
+                        draw = true
+                    }
+                }
+            }
+            WM_MOUSEWHEEL if u.detail.is_none() && !u.settings => {
+                u.scroll_by(-((m.wParam >> 16) as i16 as i32) * 3 / 2);
+                draw = false;
+            }
+            WM_KEYDOWN
+                if m.wParam == 70
+                    && GetKeyState(17) < 0
+                    && u.api.is_some()
+                    && u.detail.is_none() =>
+            {
+                u.action(Act::Focus)
+            }
+            WM_KEYDOWN
+                if matches!(m.wParam, 37 | 39)
+                    && m.hwnd == h
+                    && u.scroll == 0
+                    && u.detail.is_none()
+                    && !u.settings
+                    && u.prefs[1]
+                    && matches!(u.stack.last(), Some((Page::Home, _)))
+                    && u.reels.len() > 1 =>
+            {
+                u.action(Act::Spotlight(
+                    u.feature + if m.wParam == 37 { -1 } else { 1 },
+                ));
+            }
+            WM_KEYDOWN if !u.hub.editing.is_empty() && matches!(m.wParam, 13 | 27) => {
+                u.action(Act::EditDone(m.wParam == 13))
+            }
+            WM_KEYDOWN if m.wParam == 9 => {
+                if u.api.is_some() && !u.settings && u.detail.is_none() {
+                    u.action(Act::Focus);
+                } else {
+                    let i = edits.iter().position(|&e| e == GetFocus()).unwrap_or(2);
+                    SetFocus(edits[(i + if GetKeyState(16) < 0 { 2 } else { 1 }) % 3]);
+                }
+            }
+            WM_KEYDOWN if m.wParam == 13 && !u.settings => {
+                if u.hub.pending.is_some() {
+                    u.action(Act::PlayNext)
+                } else if u.api.is_none() {
+                    u.action(Act::Login)
+                } else if GetFocus() == edits[3] {
+                    u.action(Act::Search)
+                } else if let Some(v) = &u.detail {
+                    if txt(v, "Type") == "Person" {
+                        u.action(Act::Bio)
+                    } else if txt(v, "Type") == "Series" {
+                        u.action(Act::Open(v.clone()))
+                    } else {
+                        u.action(Act::Play(num(&v["UserData"], "PlaybackPositionTicks")))
+                    }
+                }
+            }
+            WM_KEYDOWN if m.wParam == 27 && GetFocus() == edits[3] => {
+                SetWindowTextW(edits[3], w("").as_ptr());
+                SetFocus(h);
+            }
+            WM_KEYDOWN if m.wParam == 27 => u.action(Act::Back),
+            WM_KEYDOWN if m.wParam == 116 => u.action(Act::Reload),
+            WM_KEYDOWN if matches!(m.wParam, 33 | 34) => {
+                u.scroll_by(if m.wParam == 33 { -460 } else { 460 });
+                draw = false;
+            }
+            _ => {
+                drop(guard);
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+                continue;
+            }
+        }
+        drop(guard);
+        if banner && !draw {
+            state.borrow_mut().redraw_banner(h);
+        }
+        if draw && IsIconic(h) == 0 && IsWindow(h) != 0 {
+            repaint(h, null_mut(), true);
+            #[cfg(test)]
+            {
+                let (a, b) = state.borrow().buffer.rendered;
+                crate::check::frame(h, &mut state.borrow_mut().ui, a, b);
+                resize_check(h, &state);
+                DestroyWindow(h);
+            }
+            if first
+                && state.borrow().ui.api.is_none()
+                && state.borrow().ui.hub.fx.startup.is_none()
+                && !cfg!(test)
+            {
+                first = false;
+                SetFocus(edits[0]);
+                SendMessageW(edits[0], 0xb1, 7, 7);
+            }
+        }
+    }
+    if IsWindow(h) != 0 {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        DestroyWindow(h);
+    }
+    drop(state);
+    DeleteObject(f);
+    gp::GdiplusShutdown(gd);
+    if com >= 0 {
+        CoUninitialize()
+    }
+}
+use std::cell::RefCell;
+
+// Win32 runs its own modal message loop during border drags. The window
+// procedure must be able to present a new frame without the outer pump.
+pub(crate) struct Surface {
+    bits: *mut std::ffi::c_void,
+    pub(crate) dc: HDC,
+    bitmap: HBITMAP,
+    original: HBITMAP,
+    capacity: (i32, i32),
+    rendered: (i32, i32),
+}
+impl Surface {
+    pub(crate) unsafe fn row(&mut self, y: i32, width: i32) -> &mut [u32] {
+        assert!(y >= 0 && y < self.capacity.1 && width >= 0 && width <= self.capacity.0);
+        std::slice::from_raw_parts_mut(
+            self.bits.cast::<u32>().add((y * self.capacity.0) as usize),
+            width as usize,
+        )
+    }
+    pub(crate) unsafe fn new(dc: HDC) -> Self {
+        Self {
+            bits: null_mut(),
+            dc: CreateCompatibleDC(dc),
+            bitmap: null_mut(),
+            original: null_mut(),
+            capacity: (0, 0),
+            rendered: (0, 0),
+        }
+    }
+    pub(crate) unsafe fn reserve(&mut self, dc: HDC, w: i32, h: i32) -> bool {
+        if self.dc.is_null() {
+            return false;
+        }
+        if self.capacity.0 >= w && self.capacity.1 >= h {
+            return true;
+        }
+        let size = (
+            ((w + 255) / 256 * 256).max(self.capacity.0),
+            ((h + 127) / 128 * 128).max(self.capacity.1),
+        );
+        let mut info = BITMAPINFO::default();
+        let head = &mut info.bmiHeader;
+        head.biSize = 40;
+        head.biWidth = size.0;
+        head.biHeight = -size.1;
+        head.biPlanes = 1;
+        head.biBitCount = 32;
+        let mut bits = null_mut();
+        let next = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if next.is_null() {
+            return false;
+        }
+        let old = SelectObject(self.dc, next);
+        if old.is_null() {
+            DeleteObject(next);
+            return false;
+        }
+        if self.original.is_null() {
+            self.original = old
+        } else {
+            DeleteObject(old);
+        }
+        self.bits = bits;
+        self.bitmap = next;
+        self.capacity = size;
+        self.rendered = (0, 0);
+        true
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.bitmap.is_null() {
+                SelectObject(self.dc, self.original);
+                DeleteObject(self.bitmap);
+            }
+            DeleteDC(self.dc);
+        }
+    }
+}
+struct View {
+    desktop: desktop::Desktop,
+    ui: Ui,
+    buffer: Surface,
+}
+impl View {
+    unsafe fn gpu(&mut self, h: HWND) -> bool {
+        let size = self.buffer.rendered;
+        if !self.ui.hub.enabled("gpu")
+            || self.desktop.failed
+            || RESIZING.get()
+            || self.ui.web_home.is_some()
+            || self.ui.api.is_none()
+            || self.ui.edits.iter().any(|e| IsWindowVisible(*e) != 0)
+        {
+            self.desktop.gpu = None;
+            return false;
+        }
+        if self.desktop.gpu.as_ref().is_none_or(|g| g.size != size) {
+            self.desktop.gpu = None;
+            self.desktop.gpu = desktop::Gpu::new(h, size).ok();
+        }
+        let ok = self
+            .desktop
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.display(self.buffer.bits, (self.buffer.capacity.0 * 4) as u32));
+        if !ok {
+            self.desktop.gpu = None;
+            self.desktop.failed = true;
+        }
+        ok
+    }
+    unsafe fn redraw_banner(&mut self, h: HWND) {
+        let u = &mut self.ui;
+        if let Some((r, v, index, count)) = u.spotlight.clone() {
+            let n = u.hits.len();
+            let [x, y, a, b] = r;
+            let brush = Brush(self.buffer.dc);
+            u.banner(&brush, r, &v, index, count);
+            if count > 0 {
+                u.navigation(&brush, a, &Page::Home);
+            }
+            u.hits.truncate(n);
+            caption(h, self.buffer.dc, a);
+            if self.gpu(h) {
+                return;
+            }
+            let dc = GetDC(h);
+            let top = y.max(0);
+            BitBlt(dc, x, top, a, b + y - top, self.buffer.dc, x, top, SRCCOPY);
+            ReleaseDC(h, dc);
+        }
+    }
+    unsafe fn present(&mut self, h: HWND, dc: HDC, force: bool) {
+        let mut rect = RECT::default();
+        GetClientRect(h, &mut rect);
+        let (w, height) = (rect.right, rect.bottom);
+        if w <= 0 || height <= 0 || IsIconic(h) != 0 || dc.is_null() {
+            return;
+        }
+        let u = &mut self.ui;
+        let buf = &mut self.buffer;
+        if let Some(web) = u.web_home.as_mut() {
+            web.tick([0, 46, w, height - 46]);
+        }
+        if let Some(deck) = &mut u.deck {
+            buf.rendered = (0, 0);
+            deck.draw(h, w, height);
+            return;
+        }
+        if w < 640 || height < 380 || !buf.reserve(dc, w, height) {
+            let brush = CreateSolidBrush(rgb(BG));
+            FillRect(dc, &rect, brush);
+            DeleteObject(brush);
+            return;
+        }
+        if force || buf.rendered != (w, height) {
+            u.render(&Brush(buf.dc), w, height);
+            if u.spotlight.is_none() && u.preview.selected() {
+                u.preview.clear()
+            }
+            if !u.busy && u.scroll > u.limit {
+                u.scroll = u.limit;
+                u.target = u.scroll;
+                u.render(&Brush(buf.dc), w, height);
+                if u.spotlight.is_none() && u.preview.selected() {
+                    u.preview.clear()
+                }
+            }
+            caption(h, buf.dc, w);
+            buf.rendered = (w, height);
+        }
+        if !self.gpu(h) {
+            BitBlt(dc, 0, 0, w, height, self.buffer.dc, 0, 0, SRCCOPY);
+        }
+    }
+}
+// The pointer is installed only while the boxed state is alive. A nested
+// notification during layout must not borrow the same view twice.
+unsafe fn repaint(h: HWND, paint_dc: HDC, force: bool) {
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<View>;
+    if ptr.is_null() || IsIconic(h) != 0 {
+        return;
+    }
+    let Ok(mut view) = (*ptr).try_borrow_mut() else {
+        return;
+    };
+    let dc = if paint_dc.is_null() {
+        GetDC(h)
+    } else {
+        paint_dc
+    };
+    view.present(h, dc, force);
+    if paint_dc.is_null() {
+        ReleaseDC(h, dc);
+    }
+}
+#[cfg(test)]
+unsafe fn resize_check(h: HWND, state: &RefCell<View>) {
+    {
+        let mut state = state.borrow_mut();
+        let u = &mut state.ui;
+        u.detail = None;
+        u.sections.clear();
+        u.sections.push((
+            "Recently added".into(),
+            vec![json!({"Id":"demo","Name":"Demo","Type":"Movie"}); 24],
+        ));
+    }
+    repaint(h, null_mut(), true);
+    assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION, 0);
+    frame_mode(h, false);
+    assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION, WS_CAPTION);
+    frame_mode(h, true);
+    assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION, 0);
+    let info = work_area(h).unwrap();
+    let mut bounds = MINMAXINFO::default();
+    SendMessageW(
+        h,
+        WM_GETMINMAXINFO,
+        0,
+        (&mut bounds as *mut MINMAXINFO) as isize,
+    );
+    assert_eq!(
+        bounds.ptMaxPosition.x,
+        info.rcWork.left - info.rcMonitor.left
+    );
+    assert_eq!(bounds.ptMaxPosition.y, info.rcWork.top - info.rcMonitor.top);
+    assert_eq!(bounds.ptMaxSize.x, info.rcWork.right - info.rcWork.left);
+    assert_eq!(bounds.ptMaxSize.y, info.rcWork.bottom - info.rcWork.top);
+    let verify = || {
+        let mut rect = RECT::default();
+        GetClientRect(h, &mut rect);
+        let v = state.borrow();
+        assert_eq!(
+            v.buffer.rendered,
+            (rect.right, rect.bottom),
+            "paint before returning to the message loop"
+        );
+        let edge = GetPixel(v.buffer.dc, rect.right - 2, rect.bottom - 2);
+        assert_eq!(
+            edge,
+            rgb(style::tone(BG)),
+            "right and bottom margins are filled"
+        );
+        assert!(v
+            .ui
+            .hits
+            .iter()
+            .any(|(r, act)| matches!(act, Act::Settings) && r[0] == rect.right - 176));
+        eprintln!("Synchronous frame {} x {}", rect.right, rect.bottom);
+    };
+    SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
+    for (w, b) in [
+        (1180, 774),
+        (1392, 798),
+        (1956, 921),
+        (2580, 1080),
+        (3440, 1440),
+        (1180, 774),
+    ] {
+        assert_ne!(
+            SetWindowPos(
+                h,
+                null_mut(),
+                0,
+                0,
+                w,
+                b,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER
+            ),
+            0
+        );
+        verify();
+    }
+    SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
+    verify();
+    // A hidden parent lets Windows really maximise and restore the child
+    // without displaying the test on the user's desktop.
+    let parent = CreateWindowExW(
+        0,
+        w("STATIC").as_ptr(),
+        null(),
+        WS_POPUP,
+        0,
+        0,
+        3440,
+        1440,
+        null_mut(),
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    assert!(!parent.is_null());
+    SetWindowLongW(
+        h,
+        GWL_STYLE,
+        (WS_CHILD | (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN) as _,
+    );
+    SetParent(h, parent);
+    ShowWindow(h, SW_MAXIMIZE);
+    assert_ne!(IsZoomed(h), 0);
+    verify();
+    ShowWindow(h, SW_RESTORE);
+    assert_eq!(IsZoomed(h), 0);
+    verify();
+    let (deck, _port) = deck::Deck::open(
+        h,
+        &json!({"Name":"Resize check"}),
+        0,
+        state.borrow().ui.tx.clone(),
+    )
+    .unwrap();
+    let host = deck.host;
+    state.borrow_mut().ui.deck = Some(deck);
+    for (w, b) in [(1956, 921), (1190, 790)] {
+        SetWindowPos(
+            h,
+            null_mut(),
+            0,
+            0,
+            w,
+            b,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+        );
+        let mut client = RECT::default();
+        let mut video = RECT::default();
+        GetClientRect(h, &mut client);
+        GetClientRect(host, &mut video);
+        assert_eq!(video.right, client.right);
+        assert_eq!(video.bottom, client.bottom - deck::BAR);
+    }
+    state.borrow_mut().ui.deck.take().unwrap().finish();
+    ShowWindow(h, SW_HIDE);
+    SetParent(h, null_mut());
+    DestroyWindow(parent);
+}

@@ -1,0 +1,279 @@
+use super::*;
+use std::{
+    io::{Read, Write},
+    time::Instant,
+};
+use windows::Win32::{
+    Foundation::HWND as Handle,
+    Graphics::{
+        Direct2D::{Common::*, *},
+        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+    },
+    System::Com::*,
+    UI::{Input::XboxController::*, Shell::*},
+};
+pub struct Gpu {
+    target: ID2D1HwndRenderTarget,
+    frame: ID2D1Bitmap,
+    pub size: (i32, i32),
+}
+impl Gpu {
+    pub unsafe fn new(h: HWND, size: (i32, i32)) -> windows::core::Result<Self> {
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let pixel = D2D_SIZE_U {
+            width: size.0 as _,
+            height: size.1 as _,
+        };
+        let format = D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_IGNORE,
+        };
+        let target = factory.CreateHwndRenderTarget(
+            &D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_HARDWARE,
+                pixelFormat: format,
+                dpiX: 96.,
+                dpiY: 96.,
+                ..Default::default()
+            },
+            &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd: Handle(h),
+                pixelSize: pixel,
+                ..Default::default()
+            },
+        )?;
+        let frame = target.CreateBitmap(
+            pixel,
+            None,
+            0,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: format,
+                dpiX: 96.,
+                dpiY: 96.,
+            },
+        )?;
+        Ok(Self {
+            target,
+            frame,
+            size,
+        })
+    }
+    pub unsafe fn display(&self, bits: *mut std::ffi::c_void, pitch: u32) -> bool {
+        GdiFlush();
+        if self.frame.CopyFromMemory(None, bits, pitch).is_err() {
+            return false;
+        }
+        self.target.BeginDraw();
+        self.target.DrawBitmap(
+            &self.frame,
+            None,
+            1.,
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            None,
+        );
+        self.target.EndDraw(None, None).is_ok()
+    }
+}
+pub fn presence(id: &str, name: String) -> Option<Sender<bool>> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id = id.to_owned();
+    let (tx, rx) = channel::<bool>();
+    thread::spawn(move || {
+        let Some(mut p) = (0..10).find_map(|i| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(format!(r"\\.\pipe\discord-ipc-{i}"))
+                .ok()
+        }) else {
+            return;
+        };
+        let mut rpc = |op: u32, data: Value| -> std::io::Result<()> {
+            let b = data.to_string();
+            let mut packet = op.to_le_bytes().to_vec();
+            packet.extend((b.len() as u32).to_le_bytes());
+            packet.extend(b.as_bytes());
+            p.write_all(&packet)?;
+            let mut hdr = [0; 8];
+            p.read_exact(&mut hdr)?;
+            let n = u32::from_le_bytes(hdr[4..].try_into().unwrap()).min(65536);
+            p.read_exact(&mut vec![0; n as usize])
+        };
+        if rpc(0, json!({"v":1,"client_id":id})).is_err() {
+            return;
+        }
+        let mut paused = Some(false);
+        let mut nonce = 0;
+        loop {
+            nonce += 1;
+            let activity=paused.map(|v|json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if v{"Paused"}else{"Watching on Luma"}}));
+            if rpc(1,json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()})).is_err()||paused.is_none(){break}
+            paused = rx.recv().ok();
+        }
+    });
+    Some(tx)
+}
+#[derive(Default)]
+pub struct Desktop {
+    pub gpu: Option<Gpu>,
+    pub failed: bool,
+    task: Option<ITaskbarList3>,
+    show: bool,
+    buttons: u16,
+    poll: Option<Instant>,
+    pad: bool,
+}
+impl Desktop {
+    pub unsafe fn update(&mut self, h: HWND, u: &mut Ui) {
+        let visible = u.deck.is_some();
+        if self.show != visible {
+            let first = self.task.is_none();
+            self.show = visible;
+            if first {
+                self.task =
+                    CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+                        .ok()
+                        .filter(|t| t.HrInit().is_ok());
+            }
+            if let Some(t) = &self.task {
+                let buttons = [
+                    (37, "Back 10 seconds"),
+                    (32, "Play / pause"),
+                    (39, "Forward 10 seconds"),
+                ]
+                .map(|(k, s)| {
+                    let mut b = THUMBBUTTON {
+                        dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
+                        iId: 9000 + k,
+                        dwFlags: if visible { THBF_ENABLED } else { THBF_HIDDEN },
+                        ..Default::default()
+                    };
+                    let mut and = [255u8; 32];
+                    let mut xor = [0u8; 32];
+                    for y in 2i32..14 {
+                        for x in 1i32..15 {
+                            let a = if k == 37 { 15 - x } else { x };
+                            if if k == 32 {
+                                matches!(x,4..=6|9..=11)
+                            } else {
+                                a % 7 < 6 - (y - 8).abs()
+                            } {
+                                let i = (y * 2 + x / 8) as usize;
+                                let m = 128 >> (x % 8);
+                                and[i] &= !m;
+                                xor[i] |= m;
+                            }
+                        }
+                    }
+                    b.hIcon = windows::Win32::UI::WindowsAndMessaging::HICON(CreateIcon(
+                        null_mut(),
+                        16,
+                        16,
+                        1,
+                        1,
+                        and.as_ptr(),
+                        xor.as_ptr(),
+                    ));
+                    let name = w(s);
+                    b.szTip[..name.len()].copy_from_slice(&name);
+                    b
+                });
+                if first {
+                    let _ = t.ThumbBarAddButtons(Handle(h), &buttons);
+                } else {
+                    let _ = t.ThumbBarUpdateButtons(Handle(h), &buttons);
+                }
+                for b in buttons {
+                    DestroyIcon(b.hIcon.0);
+                }
+            }
+        }
+        if !u.hub.enabled("controller")
+            || GetForegroundWindow() != h
+            || self
+                .poll
+                .is_some_and(|t| t.elapsed().as_millis() < if self.pad { 20 } else { 1200 })
+        {
+            return;
+        }
+        self.poll = Some(Instant::now());
+        let mut s = XINPUT_STATE::default();
+        self.pad = XInputGetState(0, &mut s) == 0;
+        if !self.pad {
+            return;
+        }
+        let mask = s.Gamepad.wButtons.0;
+        let pressed = mask & !self.buttons;
+        self.buttons = mask;
+        if pressed == 0 {
+            return;
+        }
+        if visible {
+            for (b, k) in [
+                (4096, 32),
+                (8192, 27),
+                (1, 38),
+                (2, 40),
+                (4, 37),
+                (8, 39),
+                (16, 70),
+                (16384, 83),
+                (32768, 74),
+            ] {
+                if pressed & b != 0 {
+                    PostMessageW(h, WM_KEYDOWN, k, 0);
+                }
+            }
+            return;
+        }
+        if pressed & 8192 != 0 {
+            PostMessageW(h, WM_KEYDOWN, 27, 0);
+            return;
+        }
+        if pressed & 768 != 0 {
+            PostMessageW(h, WM_KEYDOWN, if pressed & 256 != 0 { 33 } else { 34 }, 0);
+            return;
+        }
+        let (x, y) = u.mouse;
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r);
+        let mut pt = (x, y);
+        if pressed & 15 != 0 {
+            let (dx, dy) = match pressed & 15 {
+                1 => (0, -1),
+                2 => (0, 1),
+                4 => (-1, 0),
+                _ => (1, 0),
+            };
+            if let Some((_, a, b)) = u
+                .hits
+                .iter()
+                .filter_map(|([l, t, w, h], _)| {
+                    let (a, b) = (l + w / 2, t + h / 2);
+                    let forward = (a - x) * dx + (b - y) * dy;
+                    let side = ((a - x) * dy - (b - y) * dx).abs();
+                    (forward > 6 && b >= 0 && b < r.bottom).then_some((forward + side * 3, a, b))
+                })
+                .min()
+            {
+                pt = (a, b)
+            } else if dy != 0 {
+                PostMessageW(h, WM_KEYDOWN, if dy > 0 { 34 } else { 33 }, 0);
+                return;
+            }
+        }
+        let l = (pt.0 & 65535) as isize | ((pt.1 as isize) << 16);
+        PostMessageW(
+            h,
+            if pressed & 4096 != 0 {
+                WM_LBUTTONUP
+            } else {
+                WM_MOUSEMOVE
+            },
+            0,
+            l,
+        );
+    }
+}

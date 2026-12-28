@@ -1,0 +1,542 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+};
+#[test]
+fn mock_server() {
+    mock(false)
+}
+#[test]
+fn embedded_video() {
+    mock(true)
+}
+fn mock(embedded: bool) {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}", socket.local_addr().unwrap());
+    let worker = thread::spawn(move || {
+        let mut actions = vec![];
+        for incoming in socket.incoming() {
+            let mut s = incoming.unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(4)))
+                .unwrap();
+            let mut r = BufReader::new(&s);
+            let mut hdr = String::new();
+            while !hdr.ends_with("\r\n\r\n") {
+                if r.read_line(&mut hdr).unwrap() == 0 {
+                    break;
+                }
+            }
+            let n = hdr
+                .lines()
+                .find_map(|l| {
+                    l.to_lowercase()
+                        .strip_prefix("content-length: ")
+                        .and_then(|n| n.parse::<usize>().ok())
+                })
+                .unwrap_or_default();
+            let mut body = vec![0; n];
+            r.read_exact(&mut body).unwrap();
+            let path = hdr
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap();
+            eprintln!("{path}");
+            actions.push(path.to_string());
+            let mut mime = "application/json";
+            let data = match path {
+                "/Users/AuthenticateByName" => {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&body).unwrap()["Pw"],
+                        "mock"
+                    );
+                    br#"{"User":{"Id":"usr"},"AccessToken":"dummy"}"#.to_vec()
+                }
+                "/Items" => br#"{"Items":[{"Id":"movie","Name":"Test","Type":"Movie"}]}"#.to_vec(),
+                "/Users/usr/Items/movie"=>br#"{"Id":"movie","Name":"Test","Type":"Movie","People":[{"Id":"person","Name":"Actor"}]}"#.to_vec(),
+                "/Items/movie/Similar"=>br#"{"Items":[{"Id":"other","Name":"Other","Type":"Movie"}]}"#.to_vec(),
+                "/Users/usr/FavoriteItems/movie"=>br#"{}"#.to_vec(),
+                "/Items/movie/PlaybackInfo" => {
+                    br#"{"PlaySessionId":"session","MediaSources":[{"Id":"file"}]}"#.to_vec()
+                }
+                "/Videos/movie/stream" => {
+                    eprintln!("{hdr}");
+                    mime = "video/x-yuv4mpeg";
+                    let mut b = b"YUV4MPEG2 W64 H36 F10:1 Ip A1:1 C420jpeg\n".to_vec();
+                    for i in 0..60 {
+                        b.extend(b"FRAME\n");
+                        b.resize(b.len() + 64 * 36, 20 + i);
+                        b.resize(b.len() + 64 * 18, 128);
+                    }
+                    b
+                }
+                _ => b"{}".to_vec(),
+            };
+            if path != "/Users/AuthenticateByName" {
+                assert!(hdr.contains("Token=\"dummy\""))
+            }
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
+            let _ = s.write_all(&data);
+            if path.ends_with("/Stopped") {
+                break;
+            }
+        }
+        actions
+    });
+    let api = Api::login(addr, "name".into(), "mock".into()).unwrap();
+    let page = api.page(&Page::Home).unwrap();
+    let item = page.last().unwrap().1[0].clone();
+    if !embedded {
+        let expanded = hub::detail(&api, &item);
+        assert_eq!(expanded["item"]["People"][0]["Name"], "Actor");
+        assert_eq!(expanded["similar"][0]["Id"], "other");
+        let discover = api.discover(Some(item.clone()));
+        assert!(discover
+            .iter()
+            .any(|(name, _)| name == "Because you watched Test"));
+        for verb in ["POST", "DELETE"] {
+            api.request("/Users/usr/FavoriteItems/movie", verb, None)
+                .unwrap();
+        }
+        player::play(api, item, 0, None).unwrap();
+    } else {
+        unsafe {
+            let h = CreateWindowExW(
+                0,
+                w("STATIC").as_ptr(),
+                null(),
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                0,
+                0,
+                1040,
+                680,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            let (tx, rx) = channel();
+            let (mut d, port) = deck::Deck::open(h, &item, 0, tx).unwrap();
+            assert_eq!(GetParent(d.host), h);
+            d.key(80);
+            assert_ne!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+            d.key(80);
+            assert_eq!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+            let task = thread::spawn(move || player::play(api, item, 0, Some(port)));
+            let now = std::time::Instant::now();
+            let mut found = false;
+            let mut metadata = false;
+            let mut volume_test = false;
+            let mut frames = 0;
+            let mut stopped = false;
+            let mut saw_pause = false;
+            while !task.is_finished() && now.elapsed().as_secs() < 15 {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+                if !GetWindow(d.host, GW_CHILD).is_null() {
+                    found = true
+                }
+                while let Ok(msg) = rx.try_recv() {
+                    if let Msg::Mixer(level, _, _, _) = msg {
+                        volume_test |= level == 37;
+                    }
+                    if let Msg::Tracks(_, ref stats) = msg {
+                        metadata = stats.contains("64 x 36");
+                    }
+                    if let Msg::Time(pos, _, paused) = msg {
+                        eprintln!("embedded position {pos}");
+                        frames += 1;
+                        saw_pause |= paused;
+                        if pos >= 20_000_000 && !stopped {
+                            d.click(44, 585);
+                            stopped = true;
+                        }
+                        if frames == 2 {
+                            d.draw(h, 990, 620);
+                            let _ = d.tx.send("set volume 37".into());
+                            d.key(32)
+                        } else if frames == 3 {
+                            d.key(32)
+                        }
+                    }
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(task.is_finished(), "embedded player timeout");
+            let result = task.join().unwrap();
+            d.finish();
+            assert!(GetWindow(h, GW_CHILD).is_null());
+            DestroyWindow(h);
+            result.unwrap();
+            assert!(found, "no embedded child window");
+            assert!(frames > 2 && saw_pause && stopped);
+            assert!(metadata, "missing libmpv stream stats");
+            assert!(volume_test);
+        }
+    }
+    let actions = worker.join().unwrap();
+    assert!(actions.iter().any(|s| s == "/Sessions/Playing"));
+    assert!(actions.iter().any(|s| s == "/Sessions/Playing/Progress"))
+}
+#[test]
+fn window_render() {
+    unsafe { window::launch() }
+}
+pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
+    assert!(!h.is_null() && a >= 880 && b >= 500);
+    assert_eq!(u.hits.len(), 1);
+    assert_eq!(read(u.edits[0]), "http://");
+
+    let dc = GetDC(h);
+    let mem = CreateCompatibleDC(dc);
+    let bitmap = CreateCompatibleBitmap(dc, 3440, 1440);
+    let old = SelectObject(mem, bitmap);
+    u.prefs = [true; 5];
+    u.api = Some(Api::default());
+    u.stack.push((Page::Home, 0));
+    let item = json!({"Id":"demo","Type":"Movie","Name":"Saltglass","OfficialRating":"GB-12","Genres":["Drama","Mystery"],"CommunityRating":8.2,"CriticRating":93,"MediaStreams":[{"Type":"Video","Width":3840,"VideoRange":"HDR"}],"RunTimeTicks":66600000000i64,"BackdropImageTags":["art"],"ProductionYear":2026,"Overview":"When the tide uncovers a long-lost research station, two sisters return to the island where they grew up. Inside, they find a logbook that could explain why their father disappeared twenty years ago."});
+    u.sections
+        .push(("Recently added".into(), vec![item.clone(); 24]));
+    u.art.insert(
+        "/Items/demo/Images/Backdrop/0?maxWidth=240&quality=85".into(),
+        Some(Image::dusk()),
+    );
+    u.art.insert(
+        "/Items/demo/Images/Primary?maxWidth=400&quality=88".into(),
+        Some(Image::dusk()),
+    );
+    u.art.insert(
+        "/Items/demo/Images/Backdrop/0?maxWidth=1920&quality=90".into(),
+        Some(Image::dusk()),
+    );
+    for width in [936, 1180, 3440] {
+        u.render(&Brush(mem), width, 1440);
+        let cards: Vec<_> = u
+            .hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Act::Open(_) | Act::Info(_)))
+            .collect();
+        assert!(cards.len() >= if width > 2000 { 9 } else { 3 });
+        assert!(u
+            .hits
+            .iter()
+            .any(|(_, a)| matches!(a,Act::Shift(_,n) if *n>0)));
+        if std::env::var_os("LUMA_PREVIEW").is_some() {
+            dump(mem, width, 1440, "home");
+        }
+        for (r, _) in cards {
+            assert!(r[0] >= 0 && r[0] + r[2] <= width)
+        }
+        assert_eq!(u.jobs, 0);
+    }
+    let mut shows = vec![];
+    for (i, name) in ["Meridian Signal", "The Juniper Letters"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("episode{i}");
+        shows.push(json!({"Id":id,"Name":if i==0{"An Echo in the Static"}else{"Between the Lines"},"SeriesName":name,"Type":"Episode","ParentIndexNumber":7-i,"IndexNumber":8-i*7,"RunTimeTicks":25200000000i64,"UserData":{"PlaybackPositionTicks":21600000000i64-i as i64*12600000000}}));
+        u.art.insert(
+            format!("/Items/{id}/Images/Primary?maxWidth=720&quality=88"),
+            Some(Image::dusk()),
+        );
+    }
+    u.sections.insert(0, ("Continue watching".into(), shows));
+    u.render(&Brush(mem), 1440, 800);
+    let dark = GetPixel(mem, 1040, 76) & 255;
+    assert!(dark < 25, "Artwork appeared before the clip");
+    u.preview.test_frame();
+    u.render(&Brush(mem), 1440, 800);
+    let above = GetPixel(mem, 1040, 76) & 255;
+    let below = GetPixel(mem, 1040, 77) & 255;
+    assert!(
+        above > dark + 25 && above.abs_diff(below) < 5,
+        "Navigation seam"
+    );
+    assert!((GetPixel(mem, 1040, 551) & 255) < 15, "Bottom fade");
+    let info_y = |ui: &Ui| {
+        ui.hits
+            .iter()
+            .find(|(_, act)| matches!(act, Act::Info(_)))
+            .unwrap()
+            .0[1]
+    };
+    let initial = info_y(u);
+    u.scroll_by(180);
+    u.scroll_clock = Some(std::time::Instant::now() - std::time::Duration::from_millis(16));
+    assert!(u.animate() && u.scroll > 0 && u.scroll < 180);
+    u.render(&Brush(mem), 1440, 800);
+    assert_eq!(info_y(u), initial - u.scroll);
+    u.scroll_by(-360);
+    for _ in 0..100 {
+        if !u.scrolling() {
+            break;
+        }
+        let before = u.scroll;
+        u.animate();
+        assert!(u.scroll >= 0 && u.scroll < before);
+    }
+    assert_eq!(u.scroll, 0);
+    u.prefs[3] = false;
+    u.scroll_by(180);
+    u.animate();
+    assert_eq!(u.scroll, 180);
+    u.scroll_by(-180);
+    u.animate();
+    u.prefs[3] = true;
+    if std::env::var_os("LUMA_BENCH").is_some() {
+        for (w, h) in [(1440, 800), (3440, 1440)] {
+            u.render(&Brush(mem), w, h);
+            u.target = 360;
+            let mut samples = Vec::new();
+            GdiFlush();
+            for step in 1..=36 {
+                u.scroll = step * 10;
+                let start = std::time::Instant::now();
+                u.render(&Brush(mem), w, h);
+                GdiFlush();
+                samples.push(start.elapsed().as_micros());
+                if step <= 20 {
+                    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Info(_))));
+                }
+            }
+            samples.sort();
+            eprintln!(
+                "Home {w}x{h} render microseconds median {} p95 {} max {}",
+                samples[18], samples[34], samples[35]
+            );
+            u.target = 0;
+            u.scroll = 0;
+        }
+    }
+    for (width, height) in [(936, 555), (1440, 800), (1920, 1080), (3440, 1440)] {
+        u.render(&Brush(mem), width, height);
+        let cards: Vec<_> = u
+            .hits
+            .iter()
+            .filter(|(_, a)| matches!(a,Act::Open(v) if txt(v,"Type")=="Episode"))
+            .collect();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].0[1], cards[1].0[1]);
+        assert!(cards[0].0[0] + cards[0].0[2] < cards[1].0[0]);
+        let (rect, ..) = u.spotlight.as_ref().unwrap();
+        assert_eq!((rect[0], rect[1], rect[2]), (0, 0, width));
+        assert!(rect[3] > height * 2 / 3 && cards[0].0[1] >= rect[3]);
+        assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Explore)));
+        let strip: Vec<_> = u
+            .hits
+            .iter()
+            .filter(|(r, a)| matches!(a, Act::Spotlight(_)) && r[1] > height / 2)
+            .collect();
+        assert_eq!(strip.len(), 7);
+        assert!(strip.windows(2).all(|p| p[0].0[0] + p[0].0[2] < p[1].0[0]));
+        if height >= 800 {
+            assert_eq!(
+                u.hits
+                    .iter()
+                    .filter(|(_, a)| matches!(a,Act::Now(v) if txt(v,"Type")=="Episode"))
+                    .count(),
+                2
+            );
+        }
+        if std::env::var_os("LUMA_PREVIEW").is_some() {
+            dump(mem, width, height, "paired");
+        }
+    }
+    let more = u
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Act::Menu(_)))
+        .unwrap()
+        .0;
+    u.mouse = (more[0] + 12, more[1] + 10);
+    u.popup_at(u.mouse);
+    assert!(u.hub.ctx.popup.is_some());
+    u.render(&Brush(mem), 3440, 1440);
+    u.popup_input(WM_KEYDOWN, 27, (0, 0));
+    assert!(u.hub.ctx.popup.is_none());
+    u.render(&Brush(mem), 1440, 800);
+    let (button, act) = u
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Act::Menu(_)))
+        .unwrap()
+        .clone();
+    u.mouse = (button[0] + 10, button[1] + 10);
+    u.action(act);
+    u.render(&Brush(mem), 1440, 800);
+    assert!(u.hub.ctx.popup.is_some());
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        dump(mem, 1440, 800, "popup");
+    }
+    u.popup_input(WM_LBUTTONUP, 0, (3, 150));
+    let user = hub::key(u.api.as_ref().unwrap());
+    let saved = u.sections.clone();
+    u.changed(
+        user.clone(),
+        "episode0".into(),
+        context::Command::Clear,
+        Err("offline".into()),
+    );
+    assert_eq!(saved, u.sections);
+    u.status.clear();
+    u.changed(user, "episode0".into(), context::Command::Clear, Ok(()));
+    assert_eq!(
+        u.sections
+            .iter()
+            .find(|s| s.0 == "Continue watching")
+            .unwrap()
+            .1
+            .len(),
+        1
+    );
+    u.sections = saved;
+    u.hub.fx.notice = None;
+    u.action(Act::Spotlight(-1));
+    u.render(&Brush(mem), 1440, 800);
+    assert_eq!(u.spotlight.as_ref().unwrap().2, 6);
+    u.action(Act::Spotlight(0));
+    u.sections.push((
+        "Libraries".into(),
+        vec![json!({"Id":"demo","Type":"CollectionFolder","Name":"Movies"})],
+    ));
+    u.art.insert(
+        "/Items/demo/Images/Primary?maxWidth=720&quality=88".into(),
+        Some(Image::dusk()),
+    );
+    u.render(&Brush(mem), 1920, 1080);
+    assert!(!u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a,Act::Open(v) if txt(v,"Type")=="CollectionFolder")));
+    u.sections.retain(|(name, _)| name != "Libraries");
+    u.sections[0].1.truncate(1);
+    u.render(&Brush(mem), 3440, 1440);
+    assert_eq!(
+        u.hits
+            .iter()
+            .filter(|(_, a)| matches!(a,Act::Open(v) if txt(v,"Type")=="Episode"))
+            .count(),
+        1
+    );
+    u.action(Act::Settings);
+    u.render(&Brush(mem), 936, 552);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Logout)));
+    assert_eq!(
+        u.hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Act::Look(_)))
+            .count(),
+        5
+    );
+    let original = u.hub.config.clone();
+    for i in 0..5 {
+        u.action(Act::Look(i));
+        assert_eq!(style::palette().0, style::LOOKS[i].0);
+        u.render(&Brush(mem), 936, 555);
+    }
+    u.action(Act::Reduce);
+    assert_eq!(style::reduced(), u.hub.config["reduce"] == true);
+    u.hub.config = original;
+    style::apply(&u.hub.config);
+    u.hub.fx.notice = None;
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        u.render(&Brush(mem), 936, 555);
+        dump(mem, 936, 555, "settings");
+    }
+    u.action(Act::Back);
+    assert!(!u.settings);
+    u.prefs = [false; 5];
+    u.render(&Brush(mem), 936, 552);
+    assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Spotlight(_))));
+    u.prefs = [true; 5];
+    u.action(Act::Info(
+        json!({"Type":"Series","Name":"Test series","Id":"demo","BackdropImageTags":["art"]}),
+    ));
+    u.render(&Brush(mem), 1920, 1080);
+    assert!(u.hits.iter().any(|(_, act)| matches!(act, Act::Open(_))));
+    assert!(!u.hits.iter().any(|(_, act)| matches!(act, Act::Play(_))));
+    assert!(u.spotlight.is_some());
+    u.hub.data = json!({"episodes":[{"Id":"episode0","Name":"Pilot","Type":"Episode","ParentIndexNumber":1,"IndexNumber":1},{"Id":"episode1","Name":"Return","Type":"Episode","ParentIndexNumber":2,"IndexNumber":1}],"similar":[]});
+    u.render(&Brush(mem), 936, 555);
+    assert!(u
+        .hits
+        .iter()
+        .any(|(r, a)| matches!(a,Act::Info(v) if v["Name"]=="Pilot") && r[1] + r[3] <= 555));
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        dump(mem, 936, 555, "series");
+    }
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a,Act::Now(v) if v["Name"]=="Pilot")));
+    u.hub.season = 2;
+    u.render(&Brush(mem), 936, 555);
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a,Act::Info(v) if v["Name"]=="Return")));
+    u.action(Act::SaveTitle);
+    assert_eq!(u.hub.saved(u.api.as_ref().unwrap()).len(), 1);
+    u.action(Act::SaveTitle);
+    assert!(u.hub.saved(u.api.as_ref().unwrap()).is_empty());
+    u.hub.pending = Some((
+        json!({"Id":"episode0","Name":"Pilot"}),
+        std::time::Instant::now(),
+    ));
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::CancelNext)));
+    u.hub.pending = None;
+    u.action(Act::Back);
+    u.action(Act::Open(item));
+    u.hub.fx.notice = None;
+    u.hub.fx.transition = None;
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        u.render(&Brush(mem), 936, 555);
+        dump(mem, 936, 555, "detail");
+    }
+    u.render(&Brush(mem), 3440, 1440);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Play(0))));
+    SelectObject(mem, old);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+    ReleaseDC(h, dc);
+}
+
+pub(crate) unsafe fn dump(mem: HDC, width: i32, height: i32, name: &str) {
+    let mut info = BITMAPINFO::default();
+    let h = &mut info.bmiHeader;
+    h.biSize = 40;
+    h.biWidth = width;
+    h.biHeight = -height;
+    h.biPlanes = 1;
+    h.biBitCount = 32;
+    let mut bits = null_mut();
+    let bm = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    let dc = CreateCompatibleDC(mem);
+    let old = SelectObject(dc, bm);
+    BitBlt(dc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
+    GdiFlush();
+    let mut buf = b"BM".to_vec();
+    buf.extend((54 + width * height * 4).to_le_bytes());
+    buf.extend(0u32.to_le_bytes());
+    buf.extend(54u32.to_le_bytes());
+    buf.extend(std::slice::from_raw_parts(
+        &info as *const _ as *const u8,
+        40,
+    ));
+    buf.extend(std::slice::from_raw_parts(
+        bits as *const u8,
+        (width * height * 4) as usize,
+    ));
+    std::fs::write(format!("target/{name}{width}.bmp"), buf).unwrap();
+    SelectObject(dc, old);
+    DeleteObject(bm);
+    DeleteDC(dc);
+}

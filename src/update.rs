@@ -1,0 +1,128 @@
+use std::{fs, io::Write, path::Path};
+use windows::{core::PCWSTR, Win32::Security::Cryptography::*};
+fn version(s: &str) -> Option<[u32; 3]> {
+    let p: Vec<_> = s
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    p.try_into().ok()
+}
+fn valid(v: &str, exe: &[u8], sig: &[u8]) -> bool {
+    if sig.len() != 384 || exe.len() > 64 * 1024 * 1024 || !exe.starts_with(b"MZ") {
+        return false;
+    }
+    let mut data = format!("Luma/{v}/").into_bytes();
+    data.extend_from_slice(exe);
+    unsafe {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        let mut key = BCRYPT_KEY_HANDLE::default();
+        let mut hash = [0u8; 32];
+        if BCryptOpenAlgorithmProvider(
+            &mut alg,
+            BCRYPT_SHA256_ALGORITHM,
+            PCWSTR::null(),
+            Default::default(),
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let ok = BCryptHash(alg, None, &data, &mut hash).is_ok();
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        if !ok
+            || BCryptOpenAlgorithmProvider(
+                &mut alg,
+                BCRYPT_RSA_ALGORITHM,
+                PCWSTR::null(),
+                Default::default(),
+            )
+            .is_err()
+        {
+            return false;
+        }
+        let imported = BCryptImportKeyPair(
+            alg,
+            None,
+            BCRYPT_RSAPUBLIC_BLOB,
+            &mut key,
+            include_bytes!("publisher.bin"),
+            0,
+        )
+        .is_ok();
+        let mut verified = false;
+        if imported {
+            let info = BCRYPT_PKCS1_PADDING_INFO {
+                pszAlgId: BCRYPT_SHA256_ALGORITHM,
+            };
+            verified = BCryptVerifySignature(
+                key,
+                Some(&info as *const _ as _),
+                &hash,
+                sig,
+                BCRYPT_PAD_PKCS1,
+            )
+            .is_ok();
+            let _ = BCryptDestroyKey(key);
+        }
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        verified
+    }
+}
+pub fn launch() -> Option<()> {
+    let root = crate::hub::root();
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("options.json")).ok()?).ok()?;
+    let folder = Path::new(config["updates"].as_str()?);
+    if !folder.is_absolute() {
+        return None;
+    }
+    let current = version(env!("CARGO_PKG_VERSION"))?;
+    let (v, path) = fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let v = version(name.strip_prefix("Luma-")?.strip_suffix(".exe")?)?;
+            (v > current).then_some((v, entry.path()))
+        })
+        .max()?;
+    let v = format!("{}.{}.{}", v[0], v[1], v[2]);
+    let signature = path.with_extension("exe.sig");
+    if fs::metadata(&signature).ok()?.len() != 384
+        || fs::metadata(&path).ok()?.len() > 64 * 1024 * 1024
+    {
+        return None;
+    }
+    let exe = fs::read(path).ok()?;
+    if !valid(&v, &exe, &fs::read(signature).ok()?) {
+        return None;
+    }
+    let cache = root.join("Releases");
+    fs::create_dir_all(&cache).ok()?;
+    let file = cache.join(format!("Luma-{v}.exe"));
+    if !file.exists() {
+        let mut handle = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&file)
+            .ok()?;
+        handle.write_all(&exe).ok()?;
+    }
+    if fs::read(&file).ok()? != exe {
+        return None;
+    }
+    std::process::Command::new(file).spawn().ok()?;
+    Some(())
+}
+#[test]
+fn signed_release() {
+    assert!(version("1.10.0") > version("1.9.0"));
+    assert!(!valid("1.0.0", b"MZbroken", &[0; 384]));
+    if let Ok(exe) = std::env::var("LUMA_SIGNED_TEST") {
+        let bytes = fs::read(&exe).unwrap();
+        let sig = fs::read(format!("{exe}.sig")).unwrap();
+        assert!(valid(env!("CARGO_PKG_VERSION"), &bytes, &sig));
+        assert!(!valid("999.0.0", &bytes, &sig));
+    }
+}

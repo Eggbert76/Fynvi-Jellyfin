@@ -1,0 +1,632 @@
+use super::*;
+pub const BG: u32 = 0x090c12;
+pub const FG: u32 = 0xf5f6ff;
+pub const DIM: u32 = 0xa4abc1;
+thread_local! {static COLOUR:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+pub fn set_accent(i: usize) {
+    COLOUR.set(i % 6)
+}
+pub fn accent() -> u32 {
+    [0x68ead1, 0xb69bff, 0x7dcaff, 0xffb981, 0xff92b8, 0xe1e4ed][COLOUR.get()]
+}
+pub const PANEL: u32 = 0x191f2a;
+pub type Box4 = [i32; 4];
+pub fn rgb(c: u32) -> u32 {
+    c.swap_bytes() >> 8
+}
+pub fn inside([x, y, a, b]: Box4, (i, j): (i32, i32)) -> bool {
+    i >= x && i < x + a && j >= y && j < y + b
+}
+pub unsafe fn font(size: i32, bold: bool) -> HFONT {
+    CreateFontW(
+        -size,
+        0,
+        0,
+        0,
+        if bold { 650 } else { 400 },
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        5,
+        0,
+        w(if bold {
+            "Segoe UI Semibold"
+        } else {
+            "Segoe UI"
+        })
+        .as_ptr(),
+    )
+}
+pub struct Brush(pub HDC);
+impl Brush {
+    pub unsafe fn panel(&self, [x, y, a, b]: Box4, c: u32, r: i32) {
+        let brush = CreateSolidBrush(rgb(style::tone(c)));
+        let prev = SelectObject(self.0, brush);
+        let pen = SelectObject(self.0, GetStockObject(NULL_PEN));
+        RoundRect(self.0, x, y, x + a + 1, y + b + 1, r, r);
+        SelectObject(self.0, pen);
+        SelectObject(self.0, prev);
+        DeleteObject(brush);
+    }
+    pub unsafe fn label(
+        &self,
+        [x, y, a, b]: Box4,
+        s: &str,
+        size: i32,
+        c: u32,
+        bold: bool,
+        center: bool,
+    ) {
+        let f = font(size, bold);
+        let prev = SelectObject(self.0, f);
+        SetTextColor(self.0, rgb(c));
+        SetBkMode(self.0, 1);
+        let mut rect = RECT {
+            left: x,
+            top: y,
+            right: x + a,
+            bottom: y + b,
+        };
+        let mut metrics = TEXTMETRICW::default();
+        GetTextMetricsW(self.0, &mut metrics);
+        let line = metrics.tmHeight.max(1);
+        let count = if b >= 60 && !center {
+            (b / line).max(1)
+        } else {
+            1
+        };
+        let flags = DT_NOPREFIX
+            | DT_END_ELLIPSIS
+            | DT_SINGLELINE
+            | DT_VCENTER
+            | if center { DT_CENTER } else { 0 };
+        if count < 2 {
+            DrawTextW(self.0, w(s).as_ptr(), -1, &mut rect, flags);
+        } else {
+            let words = s.split_whitespace().collect::<Vec<_>>();
+            let mut start = 0;
+            for i in 0..count {
+                if start == words.len() {
+                    break;
+                }
+                let mut end = start + 1;
+                if i + 1 == count {
+                    end = words.len()
+                } else {
+                    while end < words.len() {
+                        let candidate = w(&words[start..=end].join(" "));
+                        let mut ext = SIZE::default();
+                        GetTextExtentPoint32W(
+                            self.0,
+                            candidate.as_ptr(),
+                            candidate.len() as i32 - 1,
+                            &mut ext,
+                        );
+                        if ext.cx > a {
+                            break;
+                        }
+                        end += 1;
+                    }
+                }
+                rect.top = y + i * line;
+                rect.bottom = rect.top + line;
+                DrawTextW(
+                    self.0,
+                    w(&words[start..end].join(" ")).as_ptr(),
+                    -1,
+                    &mut rect,
+                    flags,
+                );
+                start = end;
+            }
+        }
+        SelectObject(self.0, prev);
+        DeleteObject(f);
+    }
+    pub unsafe fn logo(&self, x: i32, y: i32) {
+        for (i, col) in [
+            accent(),
+            style::mix(accent(), style::palette().4, 50),
+            style::palette().4,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let i = i as i32;
+            self.panel([x + i * 9, y + 6 + i * 5, 6, 26 - i * 5], col, 6)
+        }
+        self.label([x + 36, y, 100, 36], "L U M A", 19, FG, true, false)
+    }
+}
+#[link(name = "shlwapi")]
+extern "system" {
+    fn SHCreateMemStream(p: *const u8, n: u32) -> *mut std::ffi::c_void;
+}
+struct Logo(*mut gp::GpImage, *mut std::ffi::c_void);
+impl Drop for Logo {
+    fn drop(&mut self) {
+        unsafe {
+            gp::GdipDisposeImage(self.0);
+            release_stream(self.1);
+        }
+    }
+}
+unsafe fn release_stream(stream: *mut std::ffi::c_void) {
+    let table = *(stream as *const *const usize);
+    let release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
+        std::mem::transmute(*table.add(2));
+    release(stream);
+}
+thread_local! {pub static RESIZING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+pub struct Image(
+    HBITMAP,
+    i32,
+    i32,
+    std::cell::Cell<(HBITMAP, i32, i32, bool)>,
+    Option<Logo>,
+);
+impl Drop for Image {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.0);
+            let (cached, _, _, _) = self.3.get();
+            if !cached.is_null() {
+                DeleteObject(cached);
+            }
+        }
+    }
+}
+impl Image {
+    pub unsafe fn decode(bytes: Vec<u8>, logo: bool) -> Option<Self> {
+        let stream = SHCreateMemStream(bytes.as_ptr(), bytes.len() as _);
+        if stream.is_null() {
+            return None;
+        }
+        let mut img = null_mut();
+        let mut bitmap = null_mut();
+        let (mut x, mut y) = (0, 0);
+        if gp::GdipLoadImageFromStream(stream, &mut img) == 0 {
+            gp::GdipGetImageWidth(img, &mut x);
+            gp::GdipGetImageHeight(img, &mut y);
+            if x > 0 && y > 0 && x <= 4096 && y <= 4096 {
+                if logo {
+                    return Some(Self(
+                        null_mut(),
+                        x as _,
+                        y as _,
+                        Default::default(),
+                        Some(Logo(img, stream)),
+                    ));
+                }
+                gp::GdipCreateHBITMAPFromBitmap(img as _, &mut bitmap, 0xff171924);
+            }
+            gp::GdipDisposeImage(img);
+        }
+        release_stream(stream);
+        if bitmap.is_null() {
+            None
+        } else {
+            Some(Self(bitmap, x as _, y as _, Default::default(), None))
+        }
+    }
+    pub unsafe fn hue(&self, dc: HDC) -> u32 {
+        let m = CreateCompatibleDC(dc);
+        let prev = SelectObject(m, self.0);
+        let mut best = 0;
+        let mut c = accent();
+        for i in 1..6 {
+            for j in 1..6 {
+                let v = rgb(GetPixel(m, self.1 * i / 6, self.2 * j / 6));
+                let [b, g, r, _] = v.to_le_bytes();
+                let score = r.max(g).max(b) - r.min(g).min(b);
+                if score > best {
+                    best = score;
+                    c = v;
+                }
+            }
+        }
+        SelectObject(m, prev);
+        DeleteDC(m);
+        c
+    }
+    pub unsafe fn show(&self, dc: HDC, r: Box4) {
+        self.show_card(dc, r, false)
+    }
+    pub unsafe fn show_card(&self, dc: HDC, [x, y, a, b]: Box4, resume: bool) {
+        if let Some(logo) = &self.4 {
+            let mut g = null_mut();
+            let aw = a.min(self.1 * b / self.2).max(1);
+            let bh = b.min(self.2 * a / self.1).max(1);
+            if gp::GdipCreateFromHDC(dc, &mut g) == 0 {
+                gp::GdipSetInterpolationMode(g, gp::InterpolationModeHighQualityBicubic);
+                gp::GdipDrawImageRectI(g, logo.0, x, y + (b - bh) / 2, aw, bh);
+                gp::GdipDeleteGraphics(g);
+            }
+            return;
+        }
+        let d = CreateCompatibleDC(dc);
+        if RESIZING.get() {
+            // Preserve the high-quality cache and avoid allocating an image for every drag step.
+            let saved = SaveDC(dc);
+            let prev = SelectObject(d, self.0);
+            let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 20, 20);
+            ExtSelectClipRgn(dc, clip, RGN_AND);
+            let sw = self.1.min(self.2 * a / b);
+            let sh = self.2.min(self.1 * b / a);
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchBlt(
+                dc,
+                x,
+                y,
+                a,
+                b,
+                d,
+                (self.1 - sw) / 2,
+                (self.2 - sh) * (if a > 700 { 34 } else { 50 }) / 100,
+                sw,
+                sh,
+                SRCCOPY,
+            );
+            RestoreDC(dc, saved);
+            DeleteObject(clip);
+            SelectObject(d, prev);
+            DeleteDC(d);
+            return;
+        }
+        let (mut cache, w, h, shaded) = self.3.get();
+        if cache.is_null() || w != a || h != b || shaded != resume {
+            if !cache.is_null() {
+                DeleteObject(cache);
+            }
+            cache = CreateCompatibleBitmap(dc, a, b);
+            self.3.set((cache, a, b, resume));
+            if cache.is_null() {
+                DeleteDC(d);
+                return;
+            }
+            let source = CreateCompatibleDC(dc);
+            let old = SelectObject(source, self.0);
+            let saved = SelectObject(d, cache);
+            let sw = self.1.min(self.2 * a / b);
+            let sh = self.2.min(self.1 * b / a);
+            SetStretchBltMode(d, HALFTONE);
+            SetBrushOrgEx(d, 0, 0, null_mut());
+            StretchBlt(
+                d,
+                0,
+                0,
+                a,
+                b,
+                source,
+                (self.1 - sw) / 2,
+                (self.2 - sh) * (if a > 700 { 34 } else { 50 }) / 100,
+                sw,
+                sh,
+                SRCCOPY,
+            );
+            if resume {
+                let fade = b * 3 / 4;
+                Brush(d).wash([0, b - fade, a, fade], 0x00050911, 0xff050911, true);
+                Brush(d).wash([0, b - b / 2, a, b / 2], 0x00050911, 0xf0050911, true);
+            }
+            SelectObject(source, old);
+            DeleteDC(source);
+            SelectObject(d, saved);
+        }
+        let prev = SelectObject(d, cache);
+        let state = SaveDC(dc);
+        let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 20, 20);
+        ExtSelectClipRgn(dc, clip, RGN_AND);
+        BitBlt(dc, x, y, a, b, d, 0, 0, SRCCOPY);
+        RestoreDC(dc, state);
+        DeleteObject(clip);
+        SelectObject(d, prev);
+        DeleteDC(d);
+    }
+    // Procedural twilight landscape for the welcome screen.
+    pub unsafe fn dusk() -> Self {
+        let (sx, sy) = (1000, 1100);
+        let mut pixels = vec![0u32; sx * sy];
+        let mut seed = 132u32;
+        for j in 0..sy {
+            for i in 0..sx {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let x = i as f32 / sx as f32;
+                let y = j as f32 / sy as f32;
+                let d = ((x - 0.57).powi(2) + (1.1 * (y - 0.425)).powi(2)).sqrt();
+                let glow = (-d * 4.).exp();
+                let grain = ((seed >> 24) as f32 - 128.) / 44.;
+                let mut col = [
+                    16. + 135. * glow + 70. * y,
+                    22. + 105. * glow + 48. * y,
+                    50. + 182. * glow + 100. * y,
+                ];
+                if seed % 1831 == 0 && y < 0.53 {
+                    col = [192., 228., 252.]
+                }
+                if d < 0.149 {
+                    col = [156. + 85. * y, 254. - 30. * y, 235. + 20. * y]
+                }
+                for l in 0..6 {
+                    let t = l as f32;
+                    let u = x * 6. + t * 1.7;
+                    let ridge = 0.56 + 0.073 * t - 0.22 * (x - 0.54).abs()
+                        + 0.057 * u.sin()
+                        + 0.018 * (u * 3.).cos()
+                        + 0.009 * (u * 8.).sin()
+                        + 0.004 * (u * 25.).sin()
+                        + 0.002 * (u * 59.).cos();
+                    if y > ridge {
+                        let light = 1. - t / 6.;
+                        col = [8. + light * 70., 13. + light * 65., 28. + light * 120.];
+                    }
+                }
+                pixels[j * sx + i] = col
+                    .into_iter()
+                    .fold(0, |v, c| v * 256 + (c + grain).clamp(0., 255.) as u32);
+            }
+        }
+        let mut info = BITMAPINFO::default();
+        let h = &mut info.bmiHeader;
+        h.biSize = 40;
+        h.biWidth = sx as _;
+        h.biHeight = -(sy as i32);
+        h.biPlanes = 1;
+        h.biBitCount = 32;
+        let dc = GetDC(null_mut());
+        let b = CreateCompatibleBitmap(dc, sx as _, sy as _);
+        SetDIBits(
+            dc,
+            b,
+            0,
+            sy as _,
+            pixels.as_ptr() as _,
+            &info,
+            DIB_RGB_COLORS,
+        );
+        ReleaseDC(null_mut(), dc);
+        Self(b, sx as _, sy as _, Default::default(), None)
+    }
+}
+impl Brush {
+    pub unsafe fn glyph(&self, [x, y, a, b]: Box4, code: u32, size: i32, color: u32) {
+        if matches!(
+            code,
+            0xe768
+                | 0xe76b
+                | 0xe76c
+                | 0xe72a
+                | 0xe72b
+                | 0xe721
+                | 0xe73e
+                | 0xe946
+                | 0xe8fd
+                | 0xe774
+                | 0xe713
+                | 0xe72c
+                | 0xe71a
+                | 0xe735
+                | 0xe8bd
+        ) {
+            let mut g = null_mut();
+            let mut p = null_mut();
+            let mut brush = null_mut();
+            if gp::GdipCreateFromHDC(self.0, &mut g) == 0 {
+                gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias8x8);
+                gp::GdipTranslateWorldTransform(
+                    g,
+                    (x + a / 2) as f32,
+                    (y + b / 2) as f32,
+                    gp::MatrixOrderAppend,
+                );
+                let s = size as f32 / 20.;
+                gp::GdipCreatePen1(0xff000000 | color, (s * 2.).max(1.5), gp::UnitPixel, &mut p);
+                gp::GdipCreateSolidFill(0xff000000 | color, &mut brush);
+                gp::GdipSetPenLineCap197819(p, gp::LineCapRound, gp::LineCapRound, 0);
+                gp::GdipSetPenLineJoin(p, gp::LineJoinRound);
+                let line = |x: f32, y: f32, u: f32, v: f32| {
+                    gp::GdipDrawLine(g, p, x * s, y * s, u * s, v * s);
+                };
+                let arc = |x: f32, y: f32, r: f32, start: f32, sweep: f32| {
+                    gp::GdipDrawArc(
+                        g,
+                        p,
+                        (x - r) * s,
+                        (y - r) * s,
+                        2. * r * s,
+                        2. * r * s,
+                        start,
+                        sweep,
+                    );
+                };
+                let dot = |x: f32, y: f32, r: f32| {
+                    gp::GdipFillEllipse(
+                        g,
+                        brush as _,
+                        (x - r) * s,
+                        (y - r) * s,
+                        r * 2. * s,
+                        r * 2. * s,
+                    );
+                };
+                match code {
+                    0xe768 | 0xe735 => {
+                        let mut pts = [gp::PointF { X: 0., Y: 0. }; 10];
+                        let n = if code == 0xe768 { 3 } else { 10 };
+                        for (i, pt) in pts.iter_mut().take(n).enumerate() {
+                            let angle = i as f32 * std::f32::consts::TAU / n as f32
+                                - if n == 10 {
+                                    std::f32::consts::FRAC_PI_2
+                                } else {
+                                    0.
+                                };
+                            let r = if n == 3 {
+                                9.
+                            } else if i % 2 == 0 {
+                                10.
+                            } else {
+                                4.6
+                            };
+                            pt.X = (r * angle.cos() - if n == 3 { 1. } else { 0. }) * s;
+                            pt.Y = r * angle.sin() * s;
+                        }
+                        gp::GdipFillPolygon2(g, brush as _, pts.as_ptr(), n as i32);
+                        if n == 3 {
+                            gp::GdipDrawPolygon(g, p, pts.as_ptr(), 3);
+                        }
+                    }
+                    0xe721 => {
+                        arc(-2., -2., 7., 0., 360.);
+                        line(3., 3., 9., 9.);
+                    }
+                    0xe73e => {
+                        line(-8., 0., -3., 5.);
+                        line(-3., 5., 8., -6.);
+                    }
+                    0xe946 => {
+                        arc(0., 0., 9., 0., 360.);
+                        dot(0., -4., 1.35);
+                        line(0., 0., 0., 5.);
+                    }
+                    0xe8fd => {
+                        for y in [-6., 0., 6.] {
+                            dot(-8., y, 1.2);
+                            line(-4., y, 9., y);
+                        }
+                    }
+                    0xe774 => {
+                        arc(0., 0., 9., 0., 360.);
+                        line(-4., 4., -1., -1.);
+                        line(-1., -1., 4., -4.);
+                        line(4., -4., 1., 1.);
+                        line(1., 1., -4., 4.);
+                    }
+                    0xe713 => {
+                        arc(0., 0., 7., 0., 360.);
+                        arc(0., 0., 2.6, 0., 360.);
+                        for i in 0..8 {
+                            let (x, y) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                            line(x * 7., y * 7., x * 10., y * 10.);
+                        }
+                    }
+                    0xe72c => {
+                        arc(0., 0., 8., -42., 303.);
+                        line(6., -5., 6., -10.);
+                        line(6., -5., 1., -5.);
+                    }
+                    0xe71a => {
+                        gp::GdipFillRectangle(g, brush as _, -7. * s, -7. * s, 14. * s, 14. * s);
+                    }
+                    0xe8bd => {
+                        for x in [-8., -4., 0., 4., 8.] {
+                            let h = if x == 0. { 9. } else { 5. };
+                            line(x, -h, x, h);
+                        }
+                    }
+                    _ => {
+                        let dir = if matches!(code, 0xe72a | 0xe76c) {
+                            1.
+                        } else {
+                            -1.
+                        };
+                        let arrow = matches!(code, 0xe72a | 0xe72b);
+                        let t = if arrow { 9. } else { 3. };
+                        if arrow {
+                            line(-dir * 9., 0., dir * 9., 0.);
+                        }
+                        for y in [-7., 7.] {
+                            line(dir * (t - 7.), y, dir * t, 0.);
+                        }
+                    }
+                }
+                gp::GdipDeletePen(p);
+                gp::GdipDeleteBrush(brush as _);
+                gp::GdipDeleteGraphics(g);
+                return;
+            }
+        }
+        let f = CreateFontW(
+            -size,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            w("Segoe MDL2 Assets").as_ptr(),
+        );
+        let prev = SelectObject(self.0, f);
+        SetTextColor(self.0, rgb(color));
+        SetBkMode(self.0, 1);
+        let mut rect = RECT {
+            left: x,
+            top: y,
+            right: x + a,
+            bottom: y + b,
+        };
+        DrawTextW(
+            self.0,
+            [code as u16, 0].as_ptr(),
+            1,
+            &mut rect,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER,
+        );
+        SelectObject(self.0, prev);
+        DeleteObject(f);
+    }
+    pub unsafe fn wash(&self, [x, y, a, b]: Box4, from: u32, to: u32, vertical: bool) {
+        let p = gp::Point { X: x, Y: y };
+        let q = gp::Point {
+            X: if vertical { x } else { x + a },
+            Y: if vertical { y + b } else { y },
+        };
+        let mut g = null_mut();
+        let mut brush = null_mut();
+        if gp::GdipCreateFromHDC(self.0, &mut g) == 0 {
+            if gp::GdipCreateLineBrushI(&p, &q, from, to, gp::WrapModeTileFlipXY, &mut brush) == 0 {
+                gp::GdipFillRectangleI(g, brush as _, x, y, a, b);
+                gp::GdipDeleteBrush(brush as _);
+            }
+            gp::GdipDeleteGraphics(g);
+        }
+    }
+}
+impl Image {
+    pub unsafe fn tile(&self, dc: HDC, [x, y, w, h]: Box4, [sx, sy, sw, sh]: Box4) {
+        let mem = CreateCompatibleDC(dc);
+        let old = SelectObject(mem, self.0);
+        StretchBlt(dc, x, y, w, h, mem, sx, sy, sw, sh, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteDC(mem);
+    }
+}
+impl Brush {
+    pub unsafe fn frost(&self, width: i32) {
+        let mem = CreateCompatibleDC(self.0);
+        let a = (width / 18).max(1);
+        let bmp = CreateCompatibleBitmap(self.0, a, 5);
+        let old = SelectObject(mem, bmp);
+        SetStretchBltMode(mem, HALFTONE);
+        SetBrushOrgEx(mem, 0, 0, null_mut());
+        StretchBlt(mem, 0, 0, a, 5, self.0, 0, 0, width, 78, SRCCOPY);
+        let state = SaveDC(self.0);
+        SetStretchBltMode(self.0, HALFTONE);
+        SetBrushOrgEx(self.0, 0, 0, null_mut());
+        StretchBlt(self.0, 0, 0, width, 78, mem, 0, 0, a, 5, SRCCOPY);
+        RestoreDC(self.0, state);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        self.wash([0, 0, width, 78], 0xe0090c12, 0xb8090c12, true);
+        self.wash([0, 77, width, 1], 0x28ffffff, 0x08ffffff, false);
+    }
+}

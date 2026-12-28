@@ -1,0 +1,17 @@
+/target/
+/outputs/
+/work/
+*.dpapi
+*.exe
+*.msi
+*.sig
+*.cab
+*.pfx
+*.p12
+*.pem
+*.key
+.env
+.env.*
+session.bin
+options.json
+.vscode/

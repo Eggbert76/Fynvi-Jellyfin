@@ -1,0 +1,2426 @@
+use super::*;
+use std::collections::HashMap;
+pub enum Msg {
+    Changed(String, String, context::Command, Res<()>),
+    PauseLogo(String, Vec<u8>),
+    Tracks(Vec<deck::Track>, String),
+    Mixer(i32, bool, i64, i64),
+    Ended,
+    PlaybackData(String, Value),
+    Sheet(String, i64, Vec<u8>),
+    More(u64, Value),
+    Discover(u64, Vec<Section>),
+    Fav(String, Res<bool>),
+    Surprise(Option<Value>),
+    Login(Res<Api>),
+    Data(Res<Vec<Section>>),
+    Art(u64, String, Vec<u8>),
+    Time(i64, i64, bool),
+    Done(Res<()>),
+}
+#[derive(Clone)]
+pub enum Act {
+    Menu(Value),
+    Look(usize),
+    Reduce,
+    Explore,
+    Bio,
+    PlayNext,
+    CancelNext,
+    Options,
+    EditDone(bool),
+    Tab(usize),
+    More(usize),
+    Season,
+    SaveTitle,
+    Favourite,
+    WebHome,
+    Info(Value),
+    Trailer,
+    Settings,
+    Toggle(usize),
+    Spotlight(i32),
+    Shift(String, usize),
+    Now(Value),
+    Focus,
+    Login,
+    Go(Page),
+    Back,
+    Logout,
+    Search,
+    Open(Value),
+    Play(i64),
+
+    Reload,
+}
+pub struct HeroCache {
+    surface: window::Surface,
+    key: (String, i32, i32, i32, i32, bool),
+    hits: Vec<(Box4, Act)>,
+}
+pub struct Ui {
+    pub hub: hub::Hub,
+    pub reels: Vec<(String, String)>,
+    pub hero_cache: Option<HeroCache>,
+    pub scroll_clock: Option<std::time::Instant>,
+    pub web_home: Option<web::Web>,
+    pub prefs: [bool; 5],
+    pub preview: preview::Preview,
+    pub spotlight: Option<(Box4, Value, i32, i32)>,
+    pub settings: bool,
+    pub feature: i32,
+    pub offsets: HashMap<String, usize>,
+    pub target: i32,
+    pub hover: f32,
+    pub deck: Option<deck::Deck>,
+    pub edits: [HWND; 4],
+    pub tx: Sender<Msg>,
+    pub rx: Receiver<Msg>,
+    pub api: Option<Api>,
+    pub stack: Vec<(Page, i32)>,
+    pub sections: Vec<Section>,
+    pub detail: Option<Value>,
+    pub scroll: i32,
+    pub limit: i32,
+    pub busy: bool,
+    pub status: String,
+    pub mouse: (i32, i32),
+    pub hits: Vec<(Box4, Act)>,
+    pub art: HashMap<String, Option<Image>>,
+    pub gen: u64,
+    pub jobs: usize,
+    pub sky: Image,
+}
+pub unsafe fn read(h: HWND) -> String {
+    let mut buf = vec![0; GetWindowTextLengthW(h) as usize + 1];
+    let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
+    String::from_utf16_lossy(&buf[..n as usize])
+}
+fn browse(name: &str, kind: &str) -> Act {
+    Act::Go(Page::Browse(
+        name.into(),
+        format!("IncludeItemTypes={kind}&SortBy=SortName&SortOrder=Ascending"),
+        0,
+    ))
+}
+pub(crate) fn title(v: &Value) -> String {
+    if txt(v, "Type") == "Episode" {
+        format!(
+            "S{:02} E{:02}   {}",
+            num(v, "ParentIndexNumber"),
+            num(v, "IndexNumber"),
+            txt(v, "Name")
+        )
+    } else {
+        txt(v, "Name").into()
+    }
+}
+fn pos(v: &Value) -> i64 {
+    num(&v["UserData"], "PlaybackPositionTicks").max(0)
+}
+impl Ui {
+    fn fetch(&mut self) {
+        self.gen += 1;
+        self.jobs = 0;
+        self.art.retain(|_, img| img.is_some());
+        let Some(api) = self.api.clone() else { return };
+        self.busy = true;
+        self.status = "Loading…".into();
+        self.target = self.scroll;
+        self.hub.serial += 1;
+        self.hub.history.clear();
+        self.hub.data = Value::Null;
+        self.reels.clear();
+        self.sections.clear();
+        self.detail = None;
+        let page = self.stack.last().unwrap().0.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Data(api.page(&page)));
+        });
+    }
+    pub unsafe fn action(&mut self, act: Act) {
+        self.hub.ctx.popup = None;
+        self.hero_cache = None;
+        if self.busy {
+            return;
+        }
+        let tx = self.tx.clone();
+        self.status.clear();
+        if self.hub.pending.is_some() && !matches!(act, Act::PlayNext | Act::CancelNext) {
+            self.hub.pending = None;
+            self.hub.ctx.queue.clear();
+            self.fetch();
+            return;
+        }
+        if !self.hub.editing.is_empty() && !matches!(act, Act::EditDone(_)) {
+            return;
+        }
+        if self.settings && matches!(act, Act::Back) {
+            self.settings = false;
+            return;
+        }
+        if !matches!(
+            act,
+            Act::Look(_)
+                | Act::Reduce
+                | Act::Toggle(_)
+                | Act::Settings
+                | Act::Options
+                | Act::EditDone(_)
+        ) {
+            self.settings = false
+        }
+        match act {
+            Act::WebHome => {
+                self.hub.seerr = false;
+                if self.web_home.take().is_none() {
+                    if let Some(api) = &self.api {
+                        self.preview.clear();
+                        self.spotlight = None;
+                        let parent = GetParent(self.edits[0]);
+                        let mut rect = RECT::default();
+                        GetClientRect(parent, &mut rect);
+                        self.web_home = web::Web::home(
+                            parent,
+                            &api.base,
+                            [0, 46, rect.right, rect.bottom - 46],
+                        );
+                        if self.web_home.is_none() {
+                            self.status = "Could not load WebView2 for Jellyfin Web.".into();
+                        }
+                    }
+                } else {
+                    self.fetch()
+                }
+            }
+            Act::Menu(v) => self.open_popup(v, self.mouse),
+            Act::Info(v) => self.show_detail(v),
+            Act::Explore
+            | Act::Options
+            | Act::EditDone(_)
+            | Act::Season
+            | Act::SaveTitle
+            | Act::Favourite
+            | Act::Tab(_)
+            | Act::More(_) => self.hub_action(act),
+            Act::Trailer => self.preview.toggle(),
+            Act::Focus => {
+                ShowWindow(self.edits[3], SW_SHOWNA);
+                SetFocus(self.edits[3]);
+                SendMessageW(self.edits[3], 0xb1, 0, -1);
+            }
+            Act::Now(v) => {
+                let p = pos(&v);
+                self.detail = Some(v);
+                self.action(Act::Play(p))
+            }
+            Act::Look(i) => {
+                self.hub.config["theme"] = json!(i);
+                self.hub.config["colour"] = json!([5, 0, 3, 2, 4][i]);
+                style::apply(&self.hub.config);
+                self.hub.save();
+                self.hub
+                    .fx
+                    .toast(&format!("{} selected", style::palette().0));
+            }
+            Act::Reduce => {
+                self.hub.config["reduce"] = json!(!style::reduced());
+                style::apply(&self.hub.config);
+                self.hub.save();
+                self.hub.fx.toast(if style::reduced() {
+                    "Motion reduced"
+                } else {
+                    "Motion restored"
+                });
+            }
+            Act::Toggle(i) => {
+                self.prefs[i] = !self.prefs[i];
+                session::store(self.prefs);
+            }
+            Act::Settings => self.settings = !self.settings,
+            Act::Spotlight(n) => {
+                self.hub.since = std::time::Instant::now();
+                self.feature = n
+            }
+            Act::Shift(name, idx) => {
+                self.offsets.insert(name, idx);
+            }
+            Act::Login => {
+                if self.api.is_some() {
+                    return;
+                }
+                let [a, b, c, _] = self.edits;
+                let (url, name, pw) = (read(a), read(b), read(c));
+                if name.trim().is_empty() {
+                    self.status = "Enter your Jellyfin username.".into();
+                    return;
+                }
+                self.busy = true;
+                self.status = "Connecting…".into();
+                thread::spawn(move || {
+                    let _ = tx.send(Msg::Login(Api::login(url, name, pw)));
+                });
+            }
+            Act::Go(page) => {
+                if let Some(last) = self.stack.last_mut() {
+                    last.1 = self.scroll
+                }
+                if matches!(page, Page::Home) {
+                    self.offsets.clear();
+                    self.stack.clear()
+                }
+                self.scroll = 0;
+                self.stack.push((page, 0));
+                self.fetch()
+            }
+            Act::Back => {
+                if self.detail.take().is_some() {
+                    self.hub.serial += 1;
+                    if let Some(old) = self.hub.history.pop() {
+                        self.show_detail(old)
+                    }
+                } else if self.stack.len() > 1 {
+                    self.stack.pop();
+                    self.scroll = self.stack.last().unwrap().1;
+                    self.fetch()
+                }
+            }
+            Act::Reload => self.fetch(),
+            Act::Search => {
+                let s = read(self.edits[3]);
+                if s.trim().is_empty() {
+                    self.action(Act::Focus)
+                } else {
+                    SetFocus(GetParent(self.edits[3]));
+                    self.action(Act::Go(Page::Browse(
+                        format!("Results for “{s}”"),
+                        format!(
+                            "SearchTerm={}&IncludeItemTypes=Movie,Series,Episode",
+                            enc(s.trim())
+                        ),
+                        0,
+                    )))
+                }
+            }
+            Act::Logout => {
+                session::forget();
+                if let Some(api) = self.api.take() {
+                    thread::spawn(move || {
+                        let _ = api.raw("/Sessions/Logout", Some(json!({})));
+                    });
+                }
+                self.gen += 1;
+                self.art.clear();
+                self.hub.history.clear();
+                self.hub.data = Value::Null;
+                self.hub.serial += 1;
+                self.target = self.scroll;
+                self.sections.clear();
+                self.offsets.clear();
+                self.stack.clear();
+                self.detail = None;
+                SetWindowTextW(self.edits[3], w("").as_ptr());
+            }
+            Act::Open(v) => {
+                let name = txt(&v, "Name").to_string();
+                let id = txt(&v, "Id").to_string();
+                match txt(&v,"Type"){
+"Series" if self.detail.is_some()=>{self.hub.tab=0;self.hub.offset=0;},
+"Series"=>self.show_detail(v),
+"Movie"|"Episode"|"Video"|"MusicVideo"=>self.show_detail(v),
+_=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=Movie,Series,Video,MusicVideo&SortBy=SortName",enc(&id)),0)))
+}
+            }
+
+            Act::Bio => {
+                if let Some(v) = &self.detail {
+                    let bio = txt(v, "Overview");
+                    MessageBoxW(
+                        GetParent(self.edits[0]),
+                        w(if bio.is_empty() {
+                            "No biography supplied by Jellyfin."
+                        } else {
+                            bio
+                        })
+                        .as_ptr(),
+                        w(txt(v, "Name")).as_ptr(),
+                        MB_OK,
+                    );
+                }
+            }
+            Act::PlayNext => {
+                if let Some((v, _)) = self.hub.pending.take() {
+                    self.action(Act::Now(v));
+                }
+            }
+            Act::CancelNext => {
+                self.hub.ctx.queue.clear();
+                self.hub.pending = None;
+                self.fetch()
+            }
+            Act::Play(start) => {
+                if let (Some(a), Some(v)) = (self.api.clone(), self.detail.clone()) {
+                    self.busy = true;
+                    let (mut deck, port) =
+                        match deck::Deck::open(GetParent(self.edits[0]), &v, start, tx.clone()) {
+                            Ok(d) => d,
+                            Err(e) => {
+                                self.busy = false;
+                                self.status = e;
+                                return;
+                            }
+                        };
+                    ShowWindow(self.edits[3], SW_HIDE);
+                    self.preview.clear();
+                    self.hub.fx.inline.clear();
+                    self.hub.fx.hovered = None;
+                    self.spotlight = None;
+                    deck.prepare(&v, a.clone(), tx.clone(), txt(&self.hub.config, "discord"));
+                    window::frame_mode(GetParent(self.edits[0]), false);
+                    self.deck = Some(deck);
+                    thread::spawn(move || {
+                        let _ = tx.send(Msg::Done(player::play(a, v, start, Some(port))));
+                    });
+                }
+            }
+        }
+    }
+    pub unsafe fn poll(&mut self) -> bool {
+        let mut dirty = false;
+        if let Some((_, t)) = &self.hub.pending {
+            if t.elapsed().as_secs() >= 8 {
+                self.action(Act::PlayNext);
+                return true;
+            }
+            dirty = t.elapsed().subsec_millis() < 30;
+        }
+        while let Ok(msg) = self.rx.try_recv() {
+            dirty = true;
+            match msg {
+                Msg::More(serial, data) => {
+                    if serial == self.hub.serial && self.detail.is_some() && self.deck.is_none() {
+                        self.detail = Some(data["item"].clone());
+                        self.hub.data = data;
+                    }
+                }
+                Msg::Discover(g, mut rows) => {
+                    if g == self.gen
+                        && matches!(self.stack.last(), Some((Page::Home, _)))
+                        && !self.busy
+                    {
+                        if rows.iter().any(|r| r.0.starts_with("Recently added")) {
+                            self.sections.retain(|r| r.0 != "Spotlight");
+                            if let Some(r) =
+                                self.sections.iter_mut().find(|r| r.0 == "Recently added")
+                            {
+                                r.0 = "Spotlight".into();
+                            }
+                        }
+                        self.sections.append(&mut rows);
+                    }
+                }
+                Msg::Surprise(v) => {
+                    self.busy = false;
+                    if let Some(v) = v {
+                        self.status.clear();
+                        self.show_detail(v)
+                    } else {
+                        self.status = "No unwatched films found".into()
+                    }
+                }
+                Msg::Changed(user, id, cmd, res) => self.changed(user, id, cmd, res),
+                Msg::Fav(id, r) => match r {
+                    Ok(saved) => {
+                        self.hub.fx.toast(if saved {
+                            "Added to favourites"
+                        } else {
+                            "Removed from favourites"
+                        });
+                        if let Some(v) = self.detail.as_mut().filter(|v| txt(v, "Id") == id) {
+                            v["UserData"]["IsFavorite"] = json!(saved)
+                        }
+                        for (_, items) in &mut self.sections {
+                            for v in items.iter_mut().filter(|v| txt(v, "Id") == id) {
+                                v["UserData"]["IsFavorite"] = json!(saved)
+                            }
+                        }
+                    }
+                    Err(e) => self.status = e,
+                },
+                Msg::Art(g, key, bytes) => {
+                    if g == self.gen {
+                        self.jobs = self.jobs.saturating_sub(1);
+                        let logo = key.contains("/Images/Logo?");
+                        self.art.insert(key, Image::decode(bytes, logo));
+                    }
+                }
+                Msg::Login(result) => {
+                    self.busy = false;
+                    match result {
+                        Ok(api) => {
+                            let _ = session::save(&api);
+                            self.api = Some(api);
+                            SetWindowTextW(self.edits[2], w("").as_ptr());
+                            self.action(Act::Go(Page::Home))
+                        }
+                        Err(e) => self.status = e,
+                    }
+                }
+                Msg::Data(result) => {
+                    self.busy = false;
+                    self.status.clear();
+                    match result {
+                        Ok(rows) => {
+                            self.sections = rows;
+                            if matches!(self.stack.last(), Some((Page::Home, _))) {
+                                let api = self.api.clone().unwrap();
+                                let saved = self.hub.saved(&api);
+                                if !saved.is_empty() {
+                                    self.sections.push(("Watchlist".into(), saved))
+                                }
+                                let seed = self
+                                    .sections
+                                    .iter()
+                                    .find(|s| s.0 == "Continue watching")
+                                    .and_then(|s| s.1.first().cloned());
+                                let tx = self.tx.clone();
+                                let g = self.gen;
+                                thread::spawn(move || {
+                                    let _ = tx.send(Msg::Discover(g, api.discover(seed)));
+                                });
+                            }
+                            if self.sections.iter().all(|s| s.1.is_empty()) {
+                                self.status = "No titles found.".into()
+                            }
+                        }
+                        Err(e) => self.status = e,
+                    }
+                }
+                Msg::Mixer(level, mute, aid, sid) => {
+                    if let Some(d) = &mut self.deck {
+                        d.sync(level, mute, aid, sid);
+                    }
+                }
+                Msg::Tracks(tracks, stats) => {
+                    if let Some(d) = &mut self.deck {
+                        d.controls.tracks = tracks;
+                        d.controls.stats = stats;
+                    }
+                }
+                Msg::PlaybackData(id, data) => {
+                    if let Some(d) = &mut self.deck {
+                        d.data(id, data)
+                    }
+                }
+                Msg::Sheet(id, n, b) => {
+                    if let Some(d) = &mut self.deck {
+                        d.sheet(id, n, b)
+                    }
+                }
+                Msg::Ended => {
+                    if let Some(d) = &mut self.deck {
+                        d.controls.ended = true
+                    }
+                }
+                Msg::PauseLogo(id, b) => {
+                    if let Some(d) = &mut self.deck {
+                        d.set_logo(id, b);
+                    }
+                }
+                Msg::Time(pos, length, paused) => {
+                    if let Some(d) = self.deck.as_mut() {
+                        d.pos = pos;
+                        if length > 0 {
+                            d.duration = length
+                        }
+                        if d.paused != paused {
+                            if let Some(tx) = &d.controls.presence {
+                                let _ = tx.send(paused);
+                            }
+                        }
+                        d.paused = paused;
+                        d.ready = true;
+                    }
+                }
+                Msg::Done(result) => {
+                    if let Some(d) = self.deck.take() {
+                        let closing = d.closing;
+                        if !closing
+                            && d.controls.ended
+                            && result.is_ok()
+                            && !self.hub.ctx.queue.is_empty()
+                        {
+                            self.hub.pending = Some((
+                                self.hub.ctx.queue.pop_front().unwrap(),
+                                std::time::Instant::now(),
+                            ));
+                        } else {
+                            self.hub.ctx.queue.clear();
+                            if d.controls.ended && self.hub.enabled("next") && result.is_ok() {
+                                if let Some(next) = d.controls.next.clone() {
+                                    self.hub.pending = Some((next, std::time::Instant::now()));
+                                }
+                            }
+                        }
+                        d.finish();
+                        window::frame_mode(GetParent(self.edits[0]), true);
+                        if closing {
+                            DestroyWindow(GetParent(self.edits[0]));
+                            return false;
+                        }
+                    }
+                    self.busy = false;
+                    match result {
+                        Ok(()) if self.hub.pending.is_some() => {}
+                        Ok(()) => self.fetch(),
+                        Err(e) => self.status = e,
+                    }
+                }
+            }
+        }
+        dirty
+    }
+    pub(crate) unsafe fn button(&mut self, d: &Brush, r: Box4, label: &str, a: Act, primary: bool) {
+        let hot = inside(r, self.mouse) && !self.busy;
+        d.panel(
+            r,
+            match (primary, hot) {
+                (true, true) => 0xa6fbe8,
+                (true, false) => accent(),
+                (false, true) => 0x323b53,
+                _ => PANEL,
+            },
+            14,
+        );
+        d.label(r, label, 17, if primary { BG } else { FG }, true, true);
+        self.hits.push((r, a))
+    }
+    pub(crate) unsafe fn poster(
+        &mut self,
+        d: &Brush,
+        r: Box4,
+        v: &Value,
+        wide: bool,
+        resume: bool,
+    ) {
+        d.panel(r, PANEL, 18);
+        d.label(
+            [r[0] + 10, r[1] + r[3] / 2 - 16, r[2] - 20, 32],
+            txt(v, "Name"),
+            15,
+            DIM,
+            true,
+            true,
+        );
+        let id = txt(v, "Id");
+        if id.is_empty() {
+            return;
+        }
+        let key = format!(
+            "/Items/{}/Images/Primary?maxWidth={}&quality=88",
+            enc(id),
+            if wide { 720 } else { 400 }
+        );
+        self.card_image(d, r, key, resume);
+    }
+    unsafe fn image(&mut self, d: &Brush, r: Box4, key: String) {
+        self.card_image(d, r, key, false)
+    }
+    unsafe fn card_image(&mut self, d: &Brush, r: Box4, key: String, resume: bool) {
+        if let Some(img) = self.art.get(&key) {
+            if let Some(img) = img {
+                img.show_card(d.0, r, resume)
+            }
+            return;
+        }
+        if self.jobs >= 5 {
+            return;
+        }
+        if self.art.len() > 110 {
+            let old: Vec<_> = self
+                .art
+                .keys()
+                .filter(|k| !k.contains("Backdrop"))
+                .take(45)
+                .cloned()
+                .collect();
+            for key in old {
+                self.art.remove(&key);
+            }
+            if self.art.len() > 110 {
+                self.art.clear()
+            }
+        }
+        let tx = self.tx.clone();
+        let api = self.api.clone().unwrap();
+        let g = self.gen;
+        self.jobs += 1;
+        self.art.insert(key.clone(), None);
+        thread::spawn(move || {
+            let bytes = hub::artwork(&api, &key);
+            let _ = tx.send(Msg::Art(g, key, bytes));
+        });
+    }
+    pub unsafe fn render(&mut self, d: &Brush, width: i32, height: i32) {
+        self.hits.clear();
+        self.hub.fx.hovered = None;
+        if let Some(t) = self.hub.fx.startup {
+            style::splash(d, width, height, t);
+            return;
+        }
+        self.spotlight = None;
+        d.panel([0, 0, width, height], BG, 0);
+        if let Some((v, t)) = &self.hub.pending {
+            let v = v.clone();
+            let secs = 8u64.saturating_sub(t.elapsed().as_secs());
+            let x = (width - 720) / 2;
+            let y = (height - 392) / 2;
+            self.poster(d, [x, y, 360, 202], &v, true, false);
+            d.label(
+                [x + 388, y, 330, 42],
+                &format!("Up next in {secs}s"),
+                24,
+                accent(),
+                true,
+                false,
+            );
+            d.label([x + 388, y + 60, 330, 130], &title(&v), 27, FG, true, false);
+            d.label(
+                [x, y + 224, 720, 80],
+                txt(&v, "Overview"),
+                17,
+                DIM,
+                false,
+                false,
+            );
+            self.button(d, [x, y + 334, 160, 46], "Play now", Act::PlayNext, true);
+            self.button(
+                d,
+                [x + 180, y + 334, 160, 46],
+                "Cancel",
+                Act::CancelNext,
+                false,
+            );
+            return;
+        }
+        if self.web_home.is_some() {
+            for e in self.edits {
+                if IsWindowVisible(e) != 0 {
+                    ShowWindow(e, SW_HIDE);
+                }
+            }
+            d.glyph([8, 0, 44, 46], 0xe72b, 19, accent());
+            d.label([52, 0, 170, 46], "Back to Luma", 16, FG, true, false);
+            d.label(
+                [width - 385, 0, 245, 46],
+                if self.hub.seerr {
+                    "Seerr     /     F6"
+                } else {
+                    "Jellyfin Web     /     F6"
+                },
+                15,
+                DIM,
+                false,
+                true,
+            );
+            self.hits.push(([0, 0, 214, 46], Act::WebHome));
+            return;
+        }
+        if !self.hub.editing.is_empty() {
+            self.edit_panel(d, width, height);
+            return;
+        }
+        let signed = self.api.is_some();
+        let split = (width * 43 / 100).clamp(438, 620);
+        let x = (split - 344) / 2;
+        let y = (height - 486) / 2;
+        for (i, &edit) in self.edits.iter().enumerate() {
+            let visible = if signed {
+                i == 3
+                    && self.detail.is_none()
+                    && !self.settings
+                    && (GetFocus() == edit || GetWindowTextLengthW(edit) > 0)
+            } else {
+                i < 3
+            };
+            if visible {
+                let (a, b, c) = if i == 3 {
+                    {
+                        let (sx, sw) = search_rect(width, margin(width));
+                        (sx + 45, 27, sw - 92)
+                    }
+                } else {
+                    (x + 13, y + 158 + i as i32 * 77, 318)
+                };
+                if i != 3 {
+                    d.panel([a - 12, b - 8, c + 24, 40], PANEL, 12);
+                }
+                let mut rc = RECT::default();
+                GetWindowRect(edit, &mut rc);
+                let mut p = POINT {
+                    x: rc.left,
+                    y: rc.top,
+                };
+                ScreenToClient(GetParent(edit), &mut p);
+                if p.x != a || p.y != b || rc.right - rc.left != c {
+                    MoveWindow(edit, a, b, c, 24, 1);
+                }
+            }
+            if (IsWindowVisible(edit) != 0) != visible {
+                ShowWindow(edit, if visible { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
+        if !signed {
+            self.sky
+                .show(d.0, [split, 22, width - split - 22, height - 44]);
+            d.logo(x, y);
+            d.label([x, y + 54, 380, 46], "Welcome back", 35, FG, true, false);
+            d.label(
+                [x, y + 101, 370, 24],
+                "Connect to your Jellyfin server.",
+                16,
+                DIM,
+                false,
+                false,
+            );
+            for (i, label) in ["Server address", "Username", "Password"]
+                .iter()
+                .enumerate()
+            {
+                d.label(
+                    [x, y + 127 + i as i32 * 77, 344, 22],
+                    label,
+                    14,
+                    FG,
+                    true,
+                    false,
+                )
+            }
+            self.button(d, [x, y + 364, 344, 44], "Sign in", Act::Login, true);
+            d.label(
+                [x, y + 421, 350, 60],
+                if self.status.is_empty() {
+                    "Use HTTPS outside your trusted network. Luma remembers this session on this PC."
+                } else {
+                    &self.status
+                },
+                14,
+                if self.status.is_empty() {
+                    DIM
+                } else {
+                    0xffb491
+                },
+                false,
+                false,
+            );
+            return;
+        }
+
+        let pad = margin(width);
+        let l = pad;
+        let span = width - 2 * pad;
+        let page = self.stack.last().map(|s| s.0.clone()).unwrap_or(Page::Home);
+        let home = matches!(page, Page::Home);
+        if self.settings {
+            let x = l + (span - 770).max(0) / 2;
+            let sw = span.min(770);
+            let y = 80 + (height - 630).max(0) / 4;
+            style::themes(self, d, x, y + 44, sw);
+            self.button(
+                d,
+                [x + sw - 211, y, 204, 36],
+                if style::reduced() {
+                    "Reduced motion   On"
+                } else {
+                    "Reduced motion   Off"
+                },
+                Act::Reduce,
+                style::reduced(),
+            );
+            d.label([x, y, sw, 42], "Appearance", 29, FG, true, false);
+            for (i, label) in [
+                "Show preview labels",
+                "Featured titles on Home",
+                "Large artwork",
+                "Smooth scrolling and hover effects",
+                "Autoplay trailers or short clips",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let r = [x, y + 112 + i as i32 * 51, sw, 49];
+                let on = self.prefs[i];
+                d.panel(
+                    r,
+                    if inside(r, self.mouse) {
+                        0x232d39
+                    } else {
+                        PANEL
+                    },
+                    16,
+                );
+                d.label([x + 22, r[1], sw - 102, 49], label, 18, FG, true, false);
+                d.panel(
+                    [x + sw - 74, r[1] + 12, 50, 26],
+                    if on { accent() } else { 0x49505f },
+                    26,
+                );
+                d.panel(
+                    [x + sw - 70 + if on { 24 } else { 0 }, r[1] + 16, 18, 18],
+                    if on { BG } else { FG },
+                    18,
+                );
+                self.hits.push((r, Act::Toggle(i)));
+            }
+            d.label(
+                [x, y + 368, sw, 32],
+                &format!("Luma 2.0.3     /     {}", self.api.as_ref().unwrap().base),
+                16,
+                DIM,
+                false,
+                false,
+            );
+            self.button(
+                d,
+                [x + 294, y + 407, 170, 44],
+                "Web Home   F6",
+                Act::WebHome,
+                false,
+            );
+            self.button(
+                d,
+                [x + 478, y + 407, 208, 44],
+                "More settings",
+                Act::Options,
+                false,
+            );
+            self.button(d, [x, y + 407, 130, 44], "Done", Act::Settings, true);
+            self.button(
+                d,
+                [x + 146, y + 407, 130, 44],
+                "Sign out",
+                Act::Logout,
+                false,
+            );
+        } else if let Some(v) = self.detail.clone() {
+            let h = ((height - 100) * 61 / 100).clamp(266, 840);
+            let y = 88;
+            if self.prefs[4]
+                && matches!(txt(&v, "Type"), "Series" | "Movie")
+                && self.status.is_empty()
+            {
+                self.spotlight = Some(([0, y, width, h], v.clone(), 0, 0));
+                self.preview.select(&v);
+            }
+            self.banner(d, [0, y, width, h], &v, 0, 0);
+            self.extra_panel(d, &v, l, y + h + 12, span, height - y - h - 12);
+            if !self.status.is_empty() {
+                d.panel([l, y + h - 55, span, 55], PANEL, 14);
+                d.label(
+                    [l + 20, y + h - 55, span - 40, 55],
+                    &self.status,
+                    17,
+                    0xffb491,
+                    true,
+                    false,
+                );
+            }
+        } else {
+            let mut yy = if width >= 1800 { 108 } else { 92 };
+            yy -= self.scroll;
+            let mut sections = std::mem::take(&mut self.sections);
+            if home {
+                sections.sort_by_key(|s| match s.0.as_str() {
+                    "Continue watching" => 1,
+                    "Next up" | "New episodes" => 2,
+                    "Recently added" => 3,
+                    _ => 4,
+                });
+            }
+            if home && self.prefs[1] {
+                let features: Vec<_> = sections
+                    .iter()
+                    .filter(|s| matches!(s.0.as_str(), "Recently added" | "Spotlight"))
+                    .flat_map(|s| &s.1)
+                    .filter(|v| matches!(txt(v, "Type"), "Movie" | "Series"))
+                    .take(7)
+                    .collect();
+                let count = features.len() as i32;
+                self.reels = features
+                    .iter()
+                    .map(|v| {
+                        let id = enc(txt(v, "Id"));
+                        let image = if v["BackdropImageTags"][0].is_string() {
+                            "Backdrop/0"
+                        } else {
+                            "Primary"
+                        };
+                        (
+                            txt(v, "Name").to_owned(),
+                            format!("/Items/{id}/Images/{image}?maxWidth=240&quality=85"),
+                        )
+                    })
+                    .collect();
+                if count > 0 {
+                    let index = self.feature.rem_euclid(count);
+                    let h = (height * if height <= 930 { 69 } else { 74 } / 100).clamp(420, 1250);
+                    yy = -self.scroll;
+                    if yy + h > 77 {
+                        let v = features[index as usize];
+                        let r = [0, yy, width, h];
+                        if self.prefs[4] && (yy == 0 || self.preview.selected()) {
+                            self.spotlight = Some((r, v.clone(), index, count));
+                            self.preview.select(v);
+                        }
+                        self.banner(d, r, v, index, count);
+                    }
+                    yy += h;
+                }
+            }
+            for (label, items) in &sections {
+                if items.is_empty() || (home && matches!(label.as_str(), "Libraries" | "Spotlight"))
+                {
+                    continue;
+                }
+                let large = self.prefs[2];
+
+                let wide = label == "Continue watching"
+                    || label == "Next up"
+                    || label == "New episodes"
+                    || matches!(page, Page::Series(..));
+                let gap = (span / 85).clamp(17, 30);
+                let aim = if wide {
+                    if large {
+                        (span / 5).clamp(330, 480)
+                    } else {
+                        278
+                    }
+                } else if large {
+                    (span / 9).clamp(205, 365)
+                } else {
+                    166
+                };
+                let cols = ((span + gap) / aim).max(if wide { 2 } else { 3 });
+                let cw = (span + gap) / cols - gap;
+                let ch = if wide { cw * 9 / 16 } else { cw * 3 / 2 };
+                let ch = if home && label == "Continue watching" {
+                    ch.min((height * 30 / 100 - 64).max(150))
+                } else {
+                    ch
+                };
+                let step = cols as usize;
+                let max = items.len().saturating_sub(step);
+                let begin = if home {
+                    self.offsets.get(label).copied().unwrap_or(0).min(max)
+                } else {
+                    0
+                };
+                let end = if home {
+                    (begin + step).min(items.len())
+                } else {
+                    items.len()
+                };
+                let textsize = if width > 2050 { 24 } else { 17 };
+                let resume = home && label == "Continue watching";
+                let line = ch + if resume { 30 } else { 2 * textsize + 49 };
+                if yy + 44 >= 77 && yy < height {
+                    d.label(
+                        [l, yy, span - 102, 42],
+                        label,
+                        if width > 2050 { 34 } else { 24 },
+                        FG,
+                        true,
+                        false,
+                    );
+                    if home && max > 0 {
+                        if begin > 0 {
+                            self.icon_button(
+                                d,
+                                [l + span - 88, yy, 38, 38],
+                                0xe76b,
+                                Act::Shift(label.clone(), begin.saturating_sub(step)),
+                            )
+                        }
+                        if begin < max {
+                            self.icon_button(
+                                d,
+                                [l + span - 38, yy, 38, 38],
+                                0xe76c,
+                                Act::Shift(label.clone(), (begin + step).min(max)),
+                            )
+                        }
+                    }
+                }
+                yy += if width > 2050 { 70 } else { 55 };
+                for (i, v) in items[begin..end].iter().enumerate() {
+                    let x = l + (i as i32 % cols) * (cw + gap);
+                    let y = yy + (i as i32 / cols) * line;
+                    if y > height || y + line < 77 {
+                        continue;
+                    }
+                    let r = [x, y, cw, line - 22];
+                    let hot = !self.scrolling() && self.mouse.1 >= 77 && inside(r, self.mouse);
+                    let lift = if hot && self.prefs[3] && !style::reduced() {
+                        (self.hover * 5.) as i32
+                    } else {
+                        0
+                    };
+                    let (x, y, cw, ch) = (x - lift, y - 2 * lift, cw + 2 * lift, ch + 2 * lift);
+                    if hot {
+                        let id = txt(v, "Id");
+                        let glow = *self.hub.fx.glows.entry(id.to_owned()).or_insert_with(|| {
+                            let path = format!("/Items/{}/Images/", enc(id));
+                            self.art
+                                .iter()
+                                .find_map(|(k, img)| {
+                                    if k.starts_with(&path) && !k.contains("Logo") {
+                                        img.as_ref().map(|im| im.hue(d.0))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(accent())
+                        });
+                        for n in (1..=7).rev() {
+                            d.panel(
+                                [x - n, y - n, cw + 2 * n, ch + 2 * n],
+                                style::mix(
+                                    style::palette().1,
+                                    glow,
+                                    if n == 1 { 86 } else { (8 - n) as u32 * 6 },
+                                ),
+                                18 + 2 * n,
+                            );
+                        }
+                    }
+                    let episode = txt(v, "Type") == "Episode";
+                    if wide && !episode && v["BackdropImageTags"][0].is_string() {
+                        d.panel([x, y, cw, ch], PANEL, 20);
+                        self.card_image(
+                            d,
+                            [x, y, cw, ch],
+                            format!(
+                                "/Items/{}/Images/Backdrop/0?maxWidth=900&quality=88",
+                                enc(txt(v, "Id"))
+                            ),
+                            resume,
+                        )
+                    } else {
+                        self.poster(d, [x, y, cw, ch], v, wide, resume)
+                    }
+                    let length = num(v, "RunTimeTicks");
+                    let progress = pos(v);
+                    if hot && !resume {
+                        let fade = (ch / 2).min(148);
+                        let saved = SaveDC(d.0);
+                        let clip = CreateRoundRectRgn(x, y, x + cw + 1, y + ch + 1, 20, 20);
+                        SelectClipRgn(d.0, clip);
+                        d.wash([x, y + ch - fade, cw, fade], 0x00050911, 0xff050911, true);
+                        RestoreDC(d.0, saved);
+                        DeleteObject(clip);
+                    }
+                    if hot && !resume {
+                        if let Some(score) = v["CommunityRating"].as_f64().filter(|n| *n > 0.) {
+                            d.panel([x + 10, y + 10, 68, 29], BG, 29);
+                            d.glyph([x + 16, y + 10, 18, 29], 0xe735, 13, 0xffce64);
+                            d.label(
+                                [x + 34, y + 10, 38, 29],
+                                &format!("{score:.1}"),
+                                14,
+                                FG,
+                                true,
+                                true,
+                            );
+                        }
+                        let format = badges(v)
+                            .into_iter()
+                            .filter(|(_, c)| *c == accent())
+                            .map(|(s, _)| s)
+                            .collect::<Vec<_>>()
+                            .join("  ");
+                        d.label(
+                            [x + 12, y + ch - 61, cw - 78, 32],
+                            &format,
+                            14,
+                            accent(),
+                            true,
+                            false,
+                        );
+                    }
+                    if length > 0 && progress > 0 {
+                        d.panel([x + 10, y + ch - 12, cw - 20, 5], 0x363e48, 5);
+                        d.panel(
+                            [
+                                x + 10,
+                                y + ch - 12,
+                                ((cw - 20) as i64 * progress.min(length) / length) as i32,
+                                5,
+                            ],
+                            accent(),
+                            5,
+                        );
+                        if wide {
+                            d.panel([x + 12, y + 12, 104, 28], BG, 12);
+                            d.label(
+                                [x + 12, y + 12, 104, 28],
+                                &format!(
+                                    "{} min left",
+                                    ((length - progress + 599999999) / 600000000).max(1)
+                                ),
+                                14,
+                                FG,
+                                true,
+                                true,
+                            )
+                        }
+                    } else if v["UserData"]["Played"] == true {
+                        d.panel([x + cw - 40, y + 10, 30, 30], BG, 30);
+                        d.glyph([x + cw - 40, y + 10, 30, 30], 0xe73e, 16, accent())
+                    }
+                    if resume {
+                        let size = (cw / 19).clamp(16, 24);
+                        let pad = (cw / 23).clamp(12, 22);
+                        let diameter = (cw / 8).clamp(36, 52);
+                        let bottom = y + ch - 22;
+                        let cap = cw - 3 * pad - diameter;
+                        let name = if episode {
+                            txt(v, "SeriesName")
+                        } else {
+                            txt(v, "Name")
+                        };
+                        let sub = if episode {
+                            title(v)
+                        } else {
+                            metadata(v, false)
+                        };
+                        d.label(
+                            [x + pad, bottom - 2 * size - 16, cap, size + 7],
+                            name,
+                            size + 1,
+                            FG,
+                            true,
+                            false,
+                        );
+                        d.label(
+                            [x + pad, bottom - size - 6, cap, size + 6],
+                            &sub,
+                            size - 2,
+                            0xcad2e0,
+                            false,
+                            false,
+                        );
+                        let play = [
+                            x + cw - pad - diameter,
+                            bottom - diameter - 3,
+                            diameter,
+                            diameter,
+                        ];
+                        d.panel(play, if hot { accent() } else { FG }, diameter);
+                        d.glyph(play, 0xe768, diameter * 2 / 5, BG);
+                        self.hits.push((r, Act::Open(v.clone())));
+                        self.hits.push((play, Act::Now(v.clone())));
+                        let more = [x + cw - 51, y + 9, 40, 35];
+                        let over = inside(more, self.mouse);
+                        d.panel(more, if over { accent() } else { BG }, 24);
+                        for n in 0..3 {
+                            d.panel(
+                                [more[0] + 10 + 8 * n, more[1] + 15, 4, 4],
+                                if over { BG } else { FG },
+                                4,
+                            );
+                        }
+                        self.hits.push((more, Act::Menu(v.clone())));
+                        continue;
+                    }
+                    if hot && txt(v, "Type") == "Series" {
+                        self.hits.push((r, Act::Open(v.clone())));
+                        self.icon_button(
+                            d,
+                            [x + cw - 62, y + ch - 66, 48, 48],
+                            0xe946,
+                            Act::Info(v.clone()),
+                        );
+                    } else if hot && !matches!(txt(v, "Type"), "Series" | "BoxSet") {
+                        let play = [x + cw - 61, y + ch - 68, 48, 48];
+                        d.panel(play, accent(), 48);
+                        d.glyph(play, 0xe768, 21, BG);
+                        self.hits.push((r, Act::Open(v.clone())));
+                        self.hits.push((play, Act::Now(v.clone())));
+                    } else {
+                        self.hits.push((r, Act::Open(v.clone())))
+                    }
+                    {
+                        let top = if episode {
+                            txt(v, "SeriesName")
+                        } else {
+                            txt(v, "Name")
+                        };
+                        d.label(
+                            [x, y + ch + 10, cw, textsize + 8],
+                            top,
+                            textsize,
+                            if hot { accent() } else { FG },
+                            true,
+                            false,
+                        );
+                        let sub = if episode {
+                            title(v)
+                        } else {
+                            metadata(v, false)
+                        };
+                        d.label(
+                            [x, y + ch + textsize + 19, cw, textsize + 6],
+                            &sub,
+                            textsize - 2,
+                            DIM,
+                            false,
+                            false,
+                        );
+                    }
+                }
+                yy += ((end - begin) as i32 + cols - 1) / cols * line + 7;
+            }
+            self.sections = sections;
+            if let Page::Browse(n, f, start) = &page {
+                if *start >= 60 {
+                    self.button(
+                        d,
+                        [l, yy, 130, 44],
+                        "Previous",
+                        Act::Go(Page::Browse(n.clone(), f.clone(), start - 60)),
+                        false,
+                    )
+                }
+                if self.sections.first().is_some_and(|s| s.1.len() == 60) {
+                    self.button(
+                        d,
+                        [l + 148, yy, 130, 44],
+                        "Next",
+                        Act::Go(Page::Browse(n.clone(), f.clone(), start + 60)),
+                        true,
+                    )
+                }
+                yy += 72
+            }
+            self.limit = (yy + self.scroll - height).max(0);
+            if self.limit > 0 {
+                let h = ((height - 80) * height / (height + self.limit)).max(28);
+                d.panel(
+                    [
+                        width - 8,
+                        80 + ((height - 80 - h) as i64 * self.scroll as i64 / self.limit as i64)
+                            as i32,
+                        4,
+                        h,
+                    ],
+                    0x444d5e,
+                    4,
+                )
+            }
+            if !self.status.is_empty() {
+                d.label([l, 115, span, 44], &self.status, 21, DIM, false, false);
+                if self.busy {
+                    for i in 0..4 {
+                        style::shimmer(d, [l + i * (span / 4), 185, span / 4 - 14, span / 6])
+                    }
+                }
+            }
+        }
+        self.hits.retain_mut(|(r, _)| {
+            if r[1] < 77 {
+                r[3] -= 77 - r[1];
+                r[1] = 77
+            }
+            r[3] > 0
+        });
+        self.navigation(d, width, &page);
+        self.hub.fx.finish(d, width, height);
+        self.popup_draw(d, width, height);
+    }
+    pub unsafe fn navigation(&mut self, d: &Brush, width: i32, page: &Page) {
+        let pad = margin(width);
+        let l = pad;
+        let home = matches!(page, Page::Home);
+        let heading = if self.settings {
+            "Settings".to_string()
+        } else if self.detail.is_some() {
+            "Details".into()
+        } else {
+            match &page {
+                Page::Home => "Home".into(),
+                Page::Browse(n, ..) | Page::Series(_, n) => n.clone(),
+            }
+        };
+        if self.scroll > 0 && !self.settings && self.detail.is_none() {
+            d.frost(width);
+            d.wash(
+                [0, 0, width, 78],
+                ((self.scroll.min(230) as u32 / 3) << 24) | style::palette().1,
+                0x02000000 | style::palette().1,
+                true,
+            );
+        } else if home
+            && self.prefs[1]
+            && self.detail.is_none()
+            && !self.settings
+            && (self.scroll == 0 || self.spotlight.is_some())
+        {
+            d.wash(
+                [0, 0, width, 142],
+                0x73000000 | style::palette().1,
+                style::palette().1,
+                true,
+            )
+        } else {
+            d.panel([0, 0, width, 77], BG, 0);
+        }
+        let big = width >= 1800;
+        let back = self.settings || self.detail.is_some() || self.stack.len() > 1;
+        if back {
+            self.icon_button(d, [l, 17, 44, 44], 0xe72b, Act::Back)
+        }
+        let brand = l + if back { 56 } else { 0 };
+        if width >= 1120 || !back {
+            d.logo(brand, 20);
+            self.hits.push(([brand, 12, 124, 54], Act::Go(Page::Home)));
+        }
+        let navwidth = if width >= 1800 {
+            675
+        } else if width >= 1300 {
+            505
+        } else {
+            346
+        };
+        let left = if width > 2200 {
+            (width - navwidth) / 2
+        } else if width < 1120 && back {
+            brand
+        } else {
+            brand + 137
+        };
+        for (i, (name, act)) in [
+            ("Home", Act::Go(Page::Home)),
+            ("Movies", browse("Movies", "Movie")),
+            ("Series", browse("Series", "Series")),
+            (
+                "Favourites",
+                Act::Go(Page::Browse(
+                    "Favourites".into(),
+                    "Filters=IsFavorite&IncludeItemTypes=Movie,Series,Episode&SortBy=SortName"
+                        .into(),
+                    0,
+                )),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let w = navwidth / 4;
+            let x = left + i as i32 * w;
+            let r = [x, 12, w + if i == 3 { 18 } else { 0 }, 54];
+            let active = name == heading
+                || (name == "Series"
+                    && matches!(page, Page::Series(..))
+                    && !self.settings
+                    && self.detail.is_none());
+            let hot = inside(r, self.mouse);
+            if active {
+                d.panel([x + r[2] / 2 - 15, 64, 30, 4], accent(), 4)
+            }
+            d.label(
+                r,
+                name,
+                if big {
+                    24
+                } else if width >= 1200 {
+                    20
+                } else {
+                    16
+                },
+                if active {
+                    FG
+                } else if hot {
+                    accent()
+                } else {
+                    DIM
+                },
+                true,
+                true,
+            );
+            self.hits.push((r, act));
+        }
+        let right = width - pad.max(130);
+        if self.detail.is_none() && !self.settings {
+            let (sx, _) = search_rect(width, pad);
+            let nav_end = left + navwidth + 20;
+            let room = sx - nav_end;
+            if room >= 108 {
+                self.button(d, [sx - 115, 18, 103, 42], "Explore", Act::Explore, false)
+            } else {
+                self.icon_button(d, [sx - 48, 19, 40, 40], 0xe774, Act::Explore)
+            }
+        }
+        self.icon_button(d, [right - 46, 16, 46, 46], 0xe713, Act::Settings);
+        if width >= 1300 {
+            self.icon_button(d, [right - 104, 16, 46, 46], 0xe72c, Act::Reload)
+        }
+        if self.detail.is_none() && !self.settings {
+            let (sx, sw) = search_rect(width, pad);
+            d.panel([sx, 16, sw, 46], PANEL, 46);
+            d.glyph([sx + 2, 16, 43, 46], 0xe721, 19, DIM);
+            if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
+                d.label(
+                    [sx + 46, 16, sw - 88, 46],
+                    if sw >= 280 {
+                        "Search titles     Ctrl+F"
+                    } else {
+                        "Search"
+                    },
+                    if big { 19 } else { 16 },
+                    DIM,
+                    false,
+                    false,
+                );
+            }
+            self.hits.push(([sx, 16, sw - 45, 46], Act::Focus));
+            self.icon_button(d, [sx + sw - 43, 19, 40, 40], 0xe72a, Act::Search);
+        }
+    }
+    unsafe fn cinema(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, index: i32, count: i32) {
+        let full = [x, y, a, b];
+        d.panel(full, BG, 0);
+        if self.prefs[4] {
+            if self.preview.selected() {
+                self.preview.paint_home(d.0, full);
+            }
+        } else if v["BackdropImageTags"][0].is_string() {
+            self.image(
+                d,
+                full,
+                format!(
+                    "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
+                    enc(txt(v, "Id"))
+                ),
+            );
+        }
+        if !self.prefs[4] {
+            cinema_fade(d, full, (b / 3).max(170), 0x172436);
+        }
+        let pad = (a / 26).clamp(53, 154);
+        let left = x + pad;
+        let big = a >= 2100;
+        let font = if big {
+            23
+        } else if a >= 1500 {
+            19
+        } else {
+            16
+        };
+        let width = (a * 38 / 100).clamp(410, 860);
+        let btn = (b / 13).clamp(44, 66);
+        let base = y + b - (b / 6).clamp(54, 186) - btn;
+        let top = y + (b * 19 / 100).max(92);
+        let logo_h = ((base - top) * 42 / 100).clamp(58, 252);
+        if self.hub.fx.last_id != txt(v, "Id") {
+            self.hub.fx.last_id = txt(v, "Id").into();
+            if !style::reduced() {
+                self.hub.fx.logo = Some(std::time::Instant::now());
+            }
+        }
+        let offset = self.hub.fx.logo.map_or(0, |t| {
+            (18. * (1. - t.elapsed().as_secs_f32() / 0.65).max(0.).powi(3)) as i32
+        });
+        let logo_w = (a * 41 / 100).clamp(380, 1180) - offset;
+        let logo_top = top + offset;
+        let logo = format!(
+            "/Items/{}/Images/Logo?maxWidth=1280&format=Png",
+            enc(txt(v, "Id"))
+        );
+        let available = v["ImageTags"]["Logo"].is_string();
+        if !available || !matches!(self.art.get(&logo), Some(Some(_))) {
+            d.label(
+                [left, logo_top, logo_w, logo_h - offset],
+                txt(v, "Name"),
+                (logo_h * 62 / 100).clamp(34, 100),
+                FG,
+                true,
+                false,
+            );
+        }
+        if available {
+            self.image(d, [left, logo_top, logo_w, logo_h - offset], logo)
+        }
+        let meta = top + logo_h + if b > 580 { 22 } else { 8 };
+        let mut fields = vec![];
+        let mut inset = 0;
+        if let Some(n) = v["CommunityRating"].as_f64().filter(|r| *r > 0.) {
+            inset = font * 4;
+            d.glyph([left, meta, font, 30], 0xe735, font - 2, 0xffce64);
+            d.label(
+                [left + font + 6, meta, inset - font - 6, 30],
+                &format!("{n:.1}"),
+                font,
+                0xffdc8c,
+                true,
+                false,
+            );
+        }
+        if num(v, "ProductionYear") > 0 {
+            fields.push(num(v, "ProductionYear").to_string())
+        }
+        if !txt(v, "OfficialRating").is_empty() {
+            fields.push(txt(v, "OfficialRating").into())
+        }
+        if txt(v, "Type") == "Series" {
+            match num(v, "ChildCount") {
+                0 => fields.push("Series".into()),
+                1 => fields.push("1 season".into()),
+                n => fields.push(format!("{n} seasons")),
+            }
+        } else {
+            let ticks = num(v, "RunTimeTicks").saturating_sub(pos(v));
+            if let Some(end) = deck::finishes(ticks) {
+                fields.push(format!("Ends at {end}"))
+            }
+        }
+        d.label(
+            [left + inset, meta, width - inset, 30],
+            &fields.join("   •   "),
+            font - 1,
+            FG,
+            true,
+            false,
+        );
+        let genres = v["Genres"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join("   •   ")
+            })
+            .unwrap_or_default();
+        let mut start = meta + 34;
+        if !genres.is_empty() && base - start > 60 {
+            d.label(
+                [left, start, width, 29],
+                &genres,
+                font - 1,
+                accent(),
+                true,
+                false,
+            );
+            start += if big { 50 } else { 36 };
+        }
+        let available = base - start - 12;
+        if available >= font + 5 {
+            d.label(
+                [left, start, width, available.min((font + 8) * 4)],
+                txt(v, "Overview"),
+                font,
+                0xe0e4ed,
+                false,
+                false,
+            );
+        }
+        let info = [left - 9, base, btn, btn];
+        d.glyph(
+            info,
+            0xe946,
+            btn / 2,
+            if inside(info, self.mouse) {
+                accent()
+            } else {
+                FG
+            },
+        );
+        self.hits.push((info, Act::Info(v.clone())));
+        let series = txt(v, "Type") == "Series";
+        let button = [left + btn + 8, base, btn * 3 + 12, btn];
+        d.panel(
+            button,
+            if inside(button, self.mouse) {
+                accent()
+            } else {
+                FG
+            },
+            btn,
+        );
+        d.glyph(
+            [button[0] + 14, base, btn * 3 / 4, btn],
+            if series { 0xe8fd } else { 0xe768 },
+            font,
+            BG,
+        );
+        d.label(
+            [button[0] + btn, base, button[2] - btn - 17, btn],
+            if series {
+                "Episodes"
+            } else if pos(v) > 0 {
+                "Resume"
+            } else {
+                "Play"
+            },
+            font + 1,
+            BG,
+            true,
+            true,
+        );
+        self.hits.push((
+            button,
+            if series {
+                Act::Open(v.clone())
+            } else {
+                Act::Now(v.clone())
+            },
+        ));
+        if self.spotlight.is_some()
+            && (!self.hub.hidden || self.preview.failed || self.preview.paused)
+        {
+            let show = self.prefs[0] || self.preview.failed;
+            let w = if !show {
+                44
+            } else if self.preview.failed || !self.preview.available {
+                206
+            } else {
+                168
+            };
+            let r = [a - pad - w, y + 86, w, 40];
+            let hot = inside(r, self.mouse);
+            d.panel(r, if hot { 0x273544 } else { 0x101620 }, 40);
+            if show {
+                if !self.preview.paused {
+                    for i in 0..3 {
+                        let beat = (self.preview.elapsed() * 5.0 + i as f32 * 2.1).sin();
+                        let height = if self.prefs[3] {
+                            12 + (6. * beat) as i32
+                        } else {
+                            8 + i * 3
+                        };
+                        d.panel(
+                            [r[0] + 16 + i * 5, r[1] + 20 - height / 2, 3, height],
+                            accent(),
+                            3,
+                        );
+                    }
+                } else {
+                    d.glyph([r[0] + 8, r[1], 29, 40], 0xe8bd, 14, DIM);
+                }
+                d.label(
+                    [r[0] + 34, r[1], w - 73, 40],
+                    self.preview.caption(),
+                    14,
+                    FG,
+                    true,
+                    true,
+                );
+            }
+            d.glyph(
+                [r[0] + w - 42, r[1], 40, 40],
+                if self.preview.paused { 0xe72c } else { 0xe71a },
+                15,
+                if hot { accent() } else { FG },
+            );
+            self.hits.push((r, Act::Trailer));
+        }
+        if count > 1 {
+            for (i, icon) in [(0, 0xe76b), (1, 0xe76c)] {
+                let r = [
+                    if i == 0 { x + 1 } else { x + a - 49 },
+                    y + b / 2 - 39,
+                    48,
+                    78,
+                ];
+                d.glyph(
+                    r,
+                    icon,
+                    20,
+                    if inside(r, self.mouse) { accent() } else { FG },
+                );
+                self.hits
+                    .push((r, Act::Spotlight((index + 2 * i - 1).rem_euclid(count))));
+            }
+            let gap = (a / 135).clamp(7, 18);
+            let tile = ((a * 46 / 100 - gap * (count - 1)) / (count + 1)).clamp(45, 142);
+            let extra = tile / 2;
+            let th = (tile * 2 / 3).clamp(36, 90);
+            let mut xx = x + a - pad - (tile + gap) * count + gap - extra;
+            let row = base + (btn - th) / 2;
+            let mut hint = None;
+            for i in 0..count {
+                let active = i == index;
+                let w = tile + if active { extra } else { 0 };
+                let r = [xx, row, w, th];
+                let hot = inside(r, self.mouse);
+                let (name, key) = self.reels[i as usize].clone();
+                if hot {
+                    hint = Some(name.clone());
+                }
+                if active || hot {
+                    d.panel(
+                        [xx - 3, row - 3, w + 6, th + 6],
+                        if hot { FG } else { accent() },
+                        23,
+                    );
+                }
+                d.panel(r, 0x182131, 20);
+                if !matches!(self.art.get(&key), Some(Some(_))) {
+                    d.label([xx + 3, row, w - 6, th], &name, 13, FG, true, true);
+                }
+                self.image(d, r, key);
+                if active && self.preview.elapsed() > 0. {
+                    d.panel([xx + 7, row + th - 8, w - 14, 4], 0x263445, 4);
+                    d.panel(
+                        [
+                            xx + 7,
+                            row + th - 8,
+                            (((w - 14) as f32 * self.preview.elapsed() / 30.) as i32).max(3),
+                            4,
+                        ],
+                        accent(),
+                        4,
+                    );
+                }
+                self.hits.push((r, Act::Spotlight(i)));
+                xx += w + gap;
+            }
+            if let Some(name) = hint {
+                let w = (name.chars().count() as i32 * 10 + 36).clamp(100, a * 38 / 100);
+                let r = [x + a - pad - w, row - 49, w, 35];
+                d.panel(r, 0x101620, 28);
+                d.label([r[0] + 8, r[1], w - 16, 35], &name, 16, FG, true, true);
+            }
+        }
+    }
+    pub unsafe fn banner(
+        &mut self,
+        d: &Brush,
+        [l, yy, span, h]: Box4,
+        v: &Value,
+        index: i32,
+        count: i32,
+    ) {
+        if count > 0 {
+            let key = (
+                txt(v, "Id").to_owned(),
+                span,
+                h,
+                index,
+                count,
+                self.spotlight.is_some(),
+            );
+            let mut cache = self.hero_cache.take().unwrap_or_else(|| HeroCache {
+                surface: window::Surface::new(d.0),
+                key: Default::default(),
+                hits: Vec::new(),
+            });
+            if !cache.surface.reserve(d.0, span, h) {
+                self.cinema(d, [l, yy, span, h], v, index, count);
+                return;
+            }
+            // Store the composed picture without fixed navigation. Keep hit targets in
+            // picture coordinates so scrolling never leaves clickable controls behind.
+            if !self.scrolling() || cache.key != key {
+                let n = self.hits.len();
+                let mouse = self.mouse;
+                self.mouse = if self.scrolling() {
+                    (-1, -1)
+                } else {
+                    (mouse.0 - l, mouse.1 - yy)
+                };
+                self.cinema(&Brush(cache.surface.dc), [0, 0, span, h], v, index, count);
+                self.mouse = mouse;
+                cache.hits.clear();
+                cache.hits.extend(self.hits.drain(n..));
+                cache.key = key;
+            }
+            let crop = (-yy).max(0);
+            BitBlt(
+                d.0,
+                l,
+                yy + crop,
+                span,
+                h - crop,
+                cache.surface.dc,
+                0,
+                crop,
+                SRCCOPY,
+            );
+            self.hits
+                .extend(cache.hits.iter().cloned().map(|(mut r, act)| {
+                    r[0] += l;
+                    r[1] += yy;
+                    (r, act)
+                }));
+            self.hero_cache = Some(cache);
+            return;
+        }
+        self.hero(d, [l, yy, span, h], v, true);
+        if self.preview.available
+            && self.spotlight.is_some()
+            && (!self.hub.hidden || self.preview.paused)
+        {
+            let r = [l + span - 187, yy + 22, 163, 42];
+            let hot = inside(r, self.mouse);
+            d.panel(r, if hot { 0x253345 } else { 0x10151e }, 42);
+            let ink = if hot { accent() } else { FG };
+            d.glyph(
+                [r[0] + 7, r[1], 35, 42],
+                if self.preview.paused { 0xe72c } else { 0xe71a },
+                16,
+                ink,
+            );
+            d.label(
+                [r[0] + 40, r[1], 115, 42],
+                if self.preview.paused {
+                    "Replay preview"
+                } else {
+                    "Stop preview"
+                },
+                15,
+                ink,
+                true,
+                true,
+            );
+            self.hits.push((r, Act::Trailer));
+        }
+    }
+    pub fn scrolling(&self) -> bool {
+        self.scroll != self.target && !self.busy && self.detail.is_none() && !self.settings
+    }
+    pub fn scroll_by(&mut self, pixels: i32) {
+        if self.busy {
+            return;
+        }
+        if !self.scrolling() {
+            self.scroll_clock = Some(std::time::Instant::now());
+        }
+        self.target = (self.target + pixels).clamp(0, self.limit);
+        self.hover = 0.;
+    }
+    pub fn animate(&mut self) -> bool {
+        let mut dirty = self.hub.fx.tick(self.busy);
+        if let Some((_, _, _, count)) = &self.spotlight {
+            if !self.scrolling() {
+                if !self.hub.hidden && self.hub.last_move.elapsed().as_secs() >= 3 {
+                    self.hub.hidden = true;
+                    dirty = true;
+                }
+                if *count > 1
+                    && self.scroll == 0
+                    && self.hub.enabled("rotate")
+                    && !style::reduced()
+                    && self.hub.since.elapsed().as_secs() >= 30
+                    && self.hub.last_move.elapsed().as_secs() >= 3
+                    && (!self.preview.paused || self.preview.ended())
+                {
+                    self.feature += 1;
+                    self.hub.since = std::time::Instant::now();
+                    dirty = true;
+                }
+            }
+        } else {
+            self.hub.since = std::time::Instant::now();
+        }
+        if !self.scrolling()
+            && self.hover < 1.
+            && self.mouse.1 >= 77
+            && self
+                .hits
+                .iter()
+                .any(|(r, a)| inside(*r, self.mouse) && matches!(a, Act::Open(_)))
+        {
+            self.hover = if self.prefs[3] && !style::reduced() {
+                (self.hover + 0.22).min(1.)
+            } else {
+                1.
+            };
+            dirty = true
+        }
+        if !self.busy && self.detail.is_none() && !self.settings {
+            self.target = self.target.clamp(0, self.limit);
+            let delta = self.target - self.scroll;
+            if delta != 0 {
+                let now = std::time::Instant::now();
+                let dt = self
+                    .scroll_clock
+                    .replace(now)
+                    .map_or(0.016, |t| now.duration_since(t).as_secs_f32())
+                    .clamp(0.001, 0.05);
+                self.scroll += if self.prefs[3] && !style::reduced() && delta.abs() > 3 {
+                    let distance = (delta.abs() as f32 * (1. - (-dt / 0.052).exp())).round() as i32;
+                    delta.signum() * distance.max(1)
+                } else {
+                    delta
+                };
+                dirty = true
+            }
+        }
+        dirty
+    }
+    pub(crate) unsafe fn icon_button(&mut self, d: &Brush, r: Box4, code: u32, act: Act) {
+        let hot = inside(r, self.mouse);
+        d.panel(r, if hot { 0x30404a } else { PANEL }, r[3]);
+        d.glyph(r, code, 17, if hot { accent() } else { FG });
+        self.hits.push((r, act));
+    }
+    unsafe fn hero(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, detail: bool) {
+        let series = txt(v, "Type") == "Series";
+        let ep = txt(v, "Type") == "Episode";
+        let big = a > 1700 && b > 490;
+        let inset = (a / 32).clamp(24, 84);
+        let ph = if a >= 1080 && !ep {
+            (b * 67 / 100).min(a / 5).min(470)
+        } else {
+            0
+        };
+        let pw = ph * 2 / 3;
+        let left = x + inset + if ph > 0 { pw + inset } else { 0 };
+        let width = (a * 44 / 100).clamp(315, 930);
+        let img = a;
+        let edge = x + a - img;
+        let color = 0x10151e;
+        d.panel([x, y, a, b], color, 24);
+        let rect = [edge, y, img, b];
+
+        let key = if v["BackdropImageTags"][0].is_string() {
+            format!(
+                "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
+                enc(txt(v, "Id"))
+            )
+        } else if ep && v["SeriesId"].is_string() && v["ImageTags"]["Primary"].is_null() {
+            format!(
+                "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
+                enc(txt(v, "SeriesId"))
+            )
+        } else {
+            format!(
+                "/Items/{}/Images/Primary?maxWidth=1280&quality=90",
+                enc(txt(v, "Id"))
+            )
+        };
+        if !matches!(self.art.get(&key), Some(Some(_))) {
+            self.sky.show(d.0, rect);
+        }
+        self.image(d, rect, key);
+        if self.spotlight.is_some() {
+            self.preview.paint(d.0, rect);
+        }
+        let saved = SaveDC(d.0);
+        let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 24, 24);
+        SelectClipRgn(d.0, clip);
+        d.wash([edge, y, img * 77 / 100, b], 0xff10151e, 0x0010151e, false);
+        d.wash([edge, y, img * 62 / 100, b], 0xf810151e, 0x0010151e, false);
+        d.wash([x, y + b / 3, a, b - b / 3], 0x00070910, 0xca070910, true);
+        RestoreDC(d.0, saved);
+        DeleteObject(clip);
+        if ph > 0 {
+            let px = x + inset;
+            let py = y + (b - ph) / 2;
+            for n in (1..=10).rev() {
+                d.panel(
+                    [px - n, py + 6 - n, pw + n * 2, ph + n * 2],
+                    style::mix(0x030508, style::palette().2, n as u32 * 4),
+                    20 + n * 2,
+                );
+            }
+            self.poster(d, [px, py, pw, ph], v, false, false);
+        }
+        let fs = if big {
+            76
+        } else if a > 1050 {
+            47
+        } else {
+            34
+        };
+        let body = if big {
+            24
+        } else if a > 1150 {
+            19
+        } else {
+            17
+        };
+        let maxh = if detail {
+            if big {
+                590
+            } else {
+                450
+            }
+        } else if big {
+            488
+        } else {
+            315
+        };
+        let maxh = if !detail && b >= 350 {
+            maxh.max((b - 18).min(if big { 612 } else { 508 }))
+        } else {
+            maxh
+        };
+        let top = y + (b - maxh).max(0) / 2 + if b < 350 { 18 } else { 26 };
+        let caption = if txt(v, "Type") == "Person" {
+            "BIOGRAPHY"
+        } else if ep {
+            txt(v, "SeriesName")
+        } else if detail && !self.preview.available {
+            if series {
+                "SERIES"
+            } else {
+                "MOVIE"
+            }
+        } else {
+            if self.preview.available && !self.preview.paused && self.spotlight.is_some() {
+                "M U T E D   P R E V I E W"
+            } else {
+                "S P O T L I G H T"
+            }
+        };
+        d.label(
+            [left, top, width, 26],
+            caption,
+            if big { 18 } else { 14 },
+            accent(),
+            true,
+            false,
+        );
+        let th = if detail && b > 560 && title(v).chars().count() > width as usize * 2 / fs as usize
+        {
+            fs * 2 + 12
+        } else {
+            fs + 18
+        };
+        let logo = format!(
+            "/Items/{}/Images/Logo?maxWidth=780&format=Png",
+            enc(txt(v, "Id"))
+        );
+        let has = !ep && v["ImageTags"]["Logo"].is_string() && (self.prefs[1] || detail);
+        let th = if has && b > 460 {
+            th.max(if big { 118 } else { 86 })
+        } else {
+            th
+        };
+        if !has || !matches!(self.art.get(&logo), Some(Some(_))) {
+            d.label([left, top + 30, width, th], &title(v), fs, FG, true, false);
+        }
+        if has {
+            self.image(d, [left, top + 30, width * 85 / 100, th], logo);
+        }
+        let meta = top + th + 38;
+        let btn = if big { 64 } else { 46 };
+        let by = (y + b - 23 - btn).min(y + (b + maxh) / 2 - btn - 19);
+        let tags = badges(v);
+        let mut cursor = left;
+        let line = if big { 36 } else { 29 };
+        let size = if big { 19 } else { 15 };
+        for (tag, col) in &tags {
+            let len = (tag.chars().count() as i32 * size * 59 / 100 + 25).max(59);
+            if cursor + len > left + width {
+                break;
+            }
+            let r = [cursor, meta, len, line];
+            d.panel(r, 0x202937, 12);
+            d.label(r, tag, size, *col, true, true);
+            cursor += len + 9;
+        }
+        let y2 = meta + if cursor > left { line + 6 } else { 0 };
+        d.label(
+            [left, y2, width, body + 10],
+            &specifics(v),
+            body - 1,
+            0xd4deeb,
+            true,
+            false,
+        );
+        let start = y2 + body + 20;
+        if by - start > body + 8 {
+            d.label(
+                [left, start, width, by - start - 9],
+                txt(v, "Overview"),
+                body,
+                0xd4dbe7,
+                false,
+                false,
+            )
+        }
+        if txt(v, "Type") == "Person" {
+            self.button(d, [left, by, 144, btn], "Biography", Act::Bio, true);
+            return;
+        }
+        let p = pos(v);
+        let episode = if detail && series {
+            self.hub.data["episodes"]
+                .as_array()
+                .and_then(|rows| {
+                    let regular =
+                        |v: &&Value| v["ParentIndexNumber"] != 0 && v["IsMissing"] != true;
+                    rows.iter()
+                        .filter(regular)
+                        .find(|v| pos(v) > 0)
+                        .or_else(|| {
+                            rows.iter()
+                                .filter(regular)
+                                .find(|v| v["UserData"]["Played"] != true)
+                        })
+                        .or_else(|| rows.iter().find(regular))
+                })
+                .cloned()
+        } else {
+            None
+        };
+        let caption = if let Some(ref e) = episode {
+            format!(
+                "{} S{:02} E{:02}",
+                if pos(e) > 0 { "Resume" } else { "Play" },
+                num(e, "ParentIndexNumber"),
+                num(e, "IndexNumber")
+            )
+        } else if series {
+            "Episodes".to_string()
+        } else if p > 0 {
+            format!("Resume  {}:{:02}", p / 600000000, p / 10000000 % 60)
+        } else {
+            "Play".into()
+        };
+        let bw = if episode.is_some() {
+            if big {
+                268
+            } else {
+                208
+            }
+        } else if p > 0 && !series {
+            194
+        } else if big {
+            172
+        } else {
+            142
+        };
+        let r = [left, by, bw, btn];
+        let hot = inside(r, self.mouse);
+        d.panel(r, if hot { 0xa4f9e7 } else { accent() }, btn);
+        d.glyph(
+            [left + 9, by, 40, btn],
+            if series && episode.is_none() {
+                0xe8fd
+            } else {
+                0xe768
+            },
+            19,
+            BG,
+        );
+        d.label(
+            [left + 45, by, bw - 58, btn],
+            &caption,
+            if big { 20 } else { 17 },
+            BG,
+            true,
+            true,
+        );
+        self.hits.push((
+            r,
+            if let Some(e) = episode {
+                Act::Now(e)
+            } else if detail && !series {
+                Act::Play(p)
+            } else if series {
+                Act::Open(v.clone())
+            } else {
+                Act::Now(v.clone())
+            },
+        ));
+        if detail && !series && p > 0 {
+            self.button(
+                d,
+                [left + bw + 15, by, 141, btn],
+                "Start over",
+                Act::Play(0),
+                false,
+            )
+        } else if !detail {
+            self.icon_button(
+                d,
+                [left + bw + 12, by, btn, btn],
+                0xe946,
+                Act::Info(v.clone()),
+            )
+        }
+        if detail && ep && !txt(v, "SeriesId").is_empty() && a > 910 {
+            self.button(
+                d,
+                [left + bw + if p > 0 { 170 } else { 15 }, by, 145, btn],
+                "All episodes",
+                Act::Go(Page::Series(
+                    txt(v, "SeriesId").into(),
+                    txt(v, "SeriesName").into(),
+                )),
+                false,
+            );
+        }
+    }
+}
+fn metadata(v: &Value, long: bool) -> String {
+    let mut bits = Vec::new();
+    if num(v, "ProductionYear") > 0 {
+        bits.push(num(v, "ProductionYear").to_string())
+    }
+    let min = num(v, "RunTimeTicks") / 600000000;
+    if txt(v, "Type") == "Series" {
+        bits.push("Series".into())
+    } else if min > 0 {
+        bits.push(if min >= 60 {
+            format!("{}h {}m", min / 60, min % 60)
+        } else {
+            format!("{min} min")
+        })
+    }
+    if long {
+        if !txt(v, "OfficialRating").is_empty() {
+            bits.push(txt(v, "OfficialRating").into())
+        }
+        if let Some(g) = v["Genres"][0].as_str() {
+            bits.push(g.into())
+        }
+    }
+    bits.join("   •   ")
+}
+
+fn margin(w: i32) -> i32 {
+    (w / 40).clamp(20, 86)
+}
+fn search_rect(w: i32, pad: i32) -> (i32, i32) {
+    let span = if w < 1050 {
+        158
+    } else if w >= 1800 {
+        379
+    } else if w >= 1300 {
+        286
+    } else {
+        213
+    };
+    (
+        w - pad.max(130) - span - if w >= 1300 { 122 } else { 60 },
+        span,
+    )
+}
+
+fn badges(v: &Value) -> Vec<(String, u32)> {
+    let mut out = vec![];
+    if let Some(rating) = v["CommunityRating"].as_f64().filter(|n| *n > 0.) {
+        out.push((format!("★ {rating:.1}"), 0xffd677));
+    }
+    if let Some(score) = v["CriticRating"].as_f64().filter(|n| *n > 0.) {
+        out.push((format!("{score:.0}% critics"), 0xf7b49c));
+    }
+    let rating = txt(v, "OfficialRating");
+    if !rating.is_empty() {
+        out.push((rating.into(), FG))
+    }
+    if let Some(video) = v["MediaStreams"]
+        .as_array()
+        .and_then(|streams| streams.iter().find(|s| txt(s, "Type") == "Video"))
+    {
+        let width = num(video, "Width");
+        let height = num(video, "Height");
+        let resolution = if width >= 3800 || height >= 2160 {
+            "4K"
+        } else if width >= 1900 || height >= 1080 {
+            "1080p"
+        } else if width >= 1280 || height >= 720 {
+            "720p"
+        } else {
+            ""
+        };
+        if !resolution.is_empty() {
+            out.push((resolution.into(), accent()))
+        }
+        let range = txt(video, "VideoRangeType");
+        if range.starts_with("DOVI") || range.starts_with("DolbyVision") {
+            out.push(("Dolby Vision".into(), accent()))
+        } else if range.starts_with("HDR10Plus") {
+            out.push(("HDR10+".into(), accent()))
+        } else if range.starts_with("HDR") || txt(video, "VideoRange") == "HDR" {
+            out.push(("HDR".into(), accent()))
+        }
+    }
+    if v["MediaStreams"].as_array().is_some_and(|a| {
+        a.iter().any(|s| {
+            txt(s, "Type") == "Audio"
+                && ["DisplayTitle", "Profile", "Title"]
+                    .iter()
+                    .any(|k| txt(s, k).to_lowercase().contains("atmos"))
+        })
+    }) {
+        out.push(("Dolby Atmos".into(), accent()));
+    }
+    if let Some(n) = v["MediaStreams"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .filter(|s| txt(s, "Type") == "Audio")
+                .map(|s| num(s, "Channels"))
+                .max()
+        })
+        .filter(|n| *n >= 6)
+    {
+        out.push((if n >= 8 { "7.1" } else { "5.1" }.into(), accent()));
+    }
+    out
+}
+fn specifics(v: &Value) -> String {
+    let mut bits = vec![];
+    if num(v, "ProductionYear") > 0 {
+        bits.push(num(v, "ProductionYear").to_string())
+    }
+    if txt(v, "Type") == "Series" {
+        let seasons = num(v, "ChildCount");
+        bits.push(match seasons {
+            0 => "Series".into(),
+            1 => "1 season".into(),
+            n => format!("{n} seasons"),
+        })
+    } else if num(v, "RunTimeTicks") > 0 {
+        let mins = num(v, "RunTimeTicks") / 600000000;
+        bits.push(if mins >= 60 {
+            format!("{}h {}m", mins / 60, mins % 60)
+        } else {
+            format!("{mins} min")
+        })
+    }
+    if let Some(genres) = v["Genres"].as_array() {
+        bits.extend(
+            genres
+                .iter()
+                .filter_map(Value::as_str)
+                .take(2)
+                .map(str::to_owned),
+        )
+    }
+    if let Some(studio) = v["Studios"][0]["Name"].as_str() {
+        bits.push(studio.to_owned());
+    }
+    bits.join("   •   ")
+}
+#[test]
+fn title_fields() {
+    let v = json!({"Type":"Series","ChildCount":3,"OfficialRating":"GB-12","ProductionYear":2026,"Genres":["Drama","Fantasy"],"CommunityRating":8.3,"CriticRating":90,"MediaStreams":[{"Type":"Video","Width":3840,"VideoRange":"HDR"}]});
+    assert!(specifics(&v).contains("3 seasons"));
+    assert!(specifics(&v).contains("Fantasy"));
+    let b = badges(&v);
+    assert_eq!(b.len(), 5);
+    assert!(b.iter().any(|t| t.0 == "4K"));
+    assert!(badges(&json!({})).is_empty());
+}
+pub unsafe fn cinema_fade(d: &Brush, [x, y, a, b]: Box4, top: i32, tint: u32) {
+    d.wash([x, y, a * 75 / 100, b], 0xea000000 | tint, tint, false);
+    d.wash([x, y, a * 49 / 100, b], 0x92090c12, 0x00090c12, false);
+    d.wash([x, y, a, top], 0xdc090c12, 0x00090c12, true);
+    let fade = b * 39 / 100;
+    d.wash([x, y + b - fade, a, fade], 0x00090c12, 0xff090c12, true);
+    d.wash(
+        [x, y + b - fade / 2, a, fade / 2],
+        0x00090c12,
+        0xff090c12,
+        true,
+    );
+}
