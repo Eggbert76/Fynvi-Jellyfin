@@ -1,6 +1,6 @@
 <div align="center">
 
-# Luma — Jellyfin Desktop Client for Windows
+# Luma - Jellyfin Desktop Client for Windows
 
 **Your library. In a new light.**
 
