@@ -1,10 +1,10 @@
 <div align="center">
 
-# L U M A
+# Luma — Jellyfin Desktop Client for Windows
 
-**A cinematic desktop experience for your Jellyfin library.**
+**Your library. In a new light.**
 
-Native Windows client · Rust · Integrated playback
+A premium, open-source Jellyfin client built in Rust, featuring cinematic visuals and integrated media playback.
 
 [**Download for Windows**](https://github.com/Eggbert76/Luma/releases/latest) · [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md)
 
