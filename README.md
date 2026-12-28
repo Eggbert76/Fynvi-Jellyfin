@@ -6,10 +6,10 @@
 
 A premium, open-source Jellyfin client built in Rust, featuring cinematic visuals and integrated media playback.
 
-[**Download for Windows**](https://github.com/Eggbert76/Luma/releases/latest) · [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md)
+[**Download for Windows**](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest) · [User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md)
 
-[![Windows build](https://github.com/Eggbert76/Luma/actions/workflows/windows.yml/badge.svg)](https://github.com/Eggbert76/Luma/actions/workflows/windows.yml)
-[![Release](https://img.shields.io/github/v/release/Eggbert76/Luma)](https://github.com/Eggbert76/Luma/releases/latest)
+[![Windows build](https://github.com/Eggbert76/Luma-Jellyfin/actions/workflows/windows.yml/badge.svg)](https://github.com/Eggbert76/Luma-Jellyfin/actions/workflows/windows.yml)
+[![Release](https://img.shields.io/github/v/release/Eggbert76/Luma-Jellyfin)](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest)
 [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue.svg)](LICENSE)
 
 </div>
@@ -33,7 +33,7 @@ Screenshots use fictional demonstration data and original placeholder artwork. N
 ## Install
 
 1. If you installed a previous AppData/MSI edition of Luma, uninstall it in Windows Settings > Apps first. Your session and preferences are retained.
-2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Luma/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Luma`) and optional desktop shortcut. Administrator approval is required.
+2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Luma-Jellyfin/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Luma`) and optional desktop shortcut. Administrator approval is required.
 3. Setup downloads and verifies the playback engine and WebView2 components before finishing. Jellyfin Media Player is not required. Launch Luma and connect to your Jellyfin server.
 
 **Requirements:** Windows 10 (1809 or later) or 11 x64, a working Jellyfin server and internet access during installation. Native corner rounding requires Windows 11.
@@ -60,6 +60,6 @@ The Windows workflow builds the application, provisions the pinned runtimes, run
 
 ## Project
 
-[User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Eggbert76/Luma/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[User guide](USER-GUIDE.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Eggbert76/Luma-Jellyfin/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 Luma is licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the locked dependencies. Jellyfin, mpv and WebView2 are separate projects and remain under their own terms. The installer retrieves mpv from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and the Microsoft WebView2 SDK loader and Evergreen runtime from Microsoft. They are not redistributed in the Luma setup executable. See [installer.iss](installer.iss) for the pinned versions and verified checksums. Luma does not provide media or a hosted server.
