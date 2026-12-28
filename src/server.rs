@@ -18,7 +18,14 @@ impl Drop for Handle {
     }
 }
 fn fail() -> String {
-    format!("Connection failed ({})", std::io::Error::last_os_error())
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(12002)=>"Connection timed out. Check the server address, port and network.".into(),
+        Some(12175)=>"Secure connection failed. Check the HTTPS hostname and certificate, or use explicit HTTP on a trusted local network.".into(),
+        Some(12007)=>"Server name was not found. Check the hostname and DNS.".into(),
+        Some(12029)=>"Cannot reach the server. Check the address, port and whether Jellyfin is running.".into(),
+        _=>format!("Connection failed (Windows error {}). Check the server address and network.",error.raw_os_error().unwrap_or(0)),
+    }
 }
 fn handle(p: *mut c_void) -> Res<Handle> {
     if p.is_null() {

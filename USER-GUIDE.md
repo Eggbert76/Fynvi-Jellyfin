@@ -1,4 +1,4 @@
-# Fynvi 3.0 Alpha 1 - User guide
+# Fynvi 3.0 Alpha 3 - User guide
 
 Run the alpha setup wizard in a separate directory (default C:\Program Files\Fynvi Alpha). Keep your existing stable installation. Setup downloads and verifies the playback engine and Microsoft WebView2 components before completing. Internet access and administrator approval are required. Launch Fynvi Alpha from the Start menu and sign in separately. Repair by rerunning the same alpha installer. The alpha installer is unsigned; the stable update channel is disabled.
 
@@ -7,6 +7,14 @@ Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://
 
 Fynvi saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Fynvi Alpha\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Fynvi and remove this file. No password is saved to disk by Fynvi.
 
+
+## Alpha 3 - Glass
+
+The floating playback console overlays the video and hides automatically in fullscreen. The top-left Back action continues playback in picture-in-picture. Subtitle selection defaults to on under Settings > Playback; choose a preferred language and use the track menu to select or disable a track for a video. Matching subtitle languages are remembered. External or server-burned subtitle availability depends on Jellyfin and the stream.
+
+Use Settings > Appearance to reduce transparency, choose Home row priority, hide category groups and enable or disable adaptive spotlight lighting. Ctrl+K opens the command palette. On Home, the small activity icon opens a live popover; use View all activity to open the full activity page. Non-administrators see only permitted playback.
+
+Glass in the library uses translucent materials and bounded background sampling in large popovers. The embedded video console uses a translucent layered surface, not real-time background refraction. Reduced motion and reduced transparency remain separate settings. New sign-ins are offered a one-time personalisation prompt.
 
 ## Version 2.7.2
 

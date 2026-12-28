@@ -295,6 +295,8 @@ pub unsafe fn launch() {
     let (tx, rx) = channel();
     let mut u = Ui {
         activity: Default::default(),
+        quick: false,
+        welcome: false,
         hub: Default::default(),
         reels: Vec::new(),
         hero_cache: None,
@@ -698,6 +700,17 @@ pub unsafe fn launch() {
             }
             WM_MOUSEWHEEL if u.activity.open => {
                 u.activity.shift(-((m.wParam >> 16) as i16).signum() as i32);
+            }
+            WM_KEYDOWN
+                if m.wParam == 75 && GetKeyState(17) < 0 && u.api.is_some() && u.deck.is_none() =>
+            {
+                u.action(Act::QuickPalette);
+            }
+            WM_KEYDOWN if u.quick && m.wParam == 27 => {
+                u.action(Act::Back);
+            }
+            WM_KEYDOWN if u.quick && m.wParam == 13 && GetFocus() == edits[3] => {
+                u.action(Act::Search);
             }
             WM_KEYDOWN if m.wParam == 9 => {
                 u.focus_step(h, GetKeyState(16) < 0);
@@ -1271,7 +1284,7 @@ unsafe fn resize_check(h: HWND, state: &RefCell<View>) {
         GetClientRect(h, &mut client);
         GetClientRect(host, &mut video);
         assert_eq!(video.right, client.right);
-        assert_eq!(video.bottom, client.bottom - deck::BAR);
+        assert_eq!(video.bottom, client.bottom);
     }
     state.borrow_mut().ui.deck.take().unwrap().finish();
     ShowWindow(h, SW_HIDE);

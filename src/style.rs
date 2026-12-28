@@ -9,7 +9,62 @@ pub const LOOKS: [(&str, u32, u32, u32, u32); 5] = [
     ("Midnight", 0x060c19, 0x142239, 0x8ed3ff, 0x607bff),
     ("Sakura", 0x120a14, 0x2e1b2c, 0xffaaca, 0xc08aff),
 ];
-thread_local! {static LOOK:Cell<usize>=const{Cell::new(1)};static REDUCE:Cell<bool>=const{Cell::new(false)};}
+thread_local! {static LOOK:Cell<usize>=const{Cell::new(1)};static REDUCE:Cell<bool>=const{Cell::new(false)};static OPAQUE:Cell<bool>=const{Cell::new(false)};}
+pub fn opaque() -> bool {
+    OPAQUE.get()
+}
+pub const GLASS_CORNER: i32 = 30;
+/// Smoked, light-catching material with an opaque accessibility fallback.
+pub unsafe fn glass(d: &Brush, [x, y, w, h]: Box4, corner: i32, hot: bool) {
+    if w < 4 || h < 4 {
+        return;
+    }
+    let tone = mix(palette().2, accent(), if hot { 20 } else { 5 });
+    let rim = mix(tone, FG, if hot { 32 } else { 19 });
+    d.soft_panel(
+        [x, y, w, h],
+        (if opaque() { 0xff000000 } else { 0xb6000000 }) | rim,
+        corner,
+    );
+    d.soft_panel(
+        [x + 1, y + 1, w - 2, h - 2],
+        (if opaque() { 0xff000000 } else { 0xdf000000 }) | tone,
+        (corner - 2).max(2),
+    );
+    d.soft_panel(
+        [x + corner / 2, y + 2, (w - corner).max(1), 1],
+        0x35ffffff,
+        1,
+    );
+}
+/// Frost large overlays over the already-composited library. The mpv child
+/// cannot be sampled here: playback uses its separate premultiplied overlay.
+pub unsafe fn frost(d: &Brush, [x, y, w, h]: Box4, corner: i32) {
+    if !opaque() && !d.0.is_null() && w > 8 && h > 8 && w <= 900 && h <= 800 {
+        let mem = CreateCompatibleDC(d.0);
+        let (sw, sh) = ((w / 14).max(1), (h / 14).max(1));
+        if !mem.is_null() {
+            let bmp = CreateCompatibleBitmap(d.0, sw, sh);
+            if !bmp.is_null() {
+                let prev = SelectObject(mem, bmp);
+                SetStretchBltMode(mem, HALFTONE);
+                if StretchBlt(mem, 0, 0, sw, sh, d.0, x, y, w, h, SRCCOPY) != 0 {
+                    let saved = SaveDC(d.0);
+                    let clip = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, corner, corner);
+                    ExtSelectClipRgn(d.0, clip, RGN_AND);
+                    SetStretchBltMode(d.0, HALFTONE);
+                    StretchBlt(d.0, x, y, w, h, mem, 0, 0, sw, sh, SRCCOPY);
+                    RestoreDC(d.0, saved);
+                    DeleteObject(clip);
+                }
+                SelectObject(mem, prev);
+                DeleteObject(bmp);
+            }
+            DeleteDC(mem);
+        }
+    }
+    glass(d, [x, y, w, h], corner, false);
+}
 pub fn reduced() -> bool {
     REDUCE.get()
 }
@@ -23,6 +78,7 @@ pub fn apply(v: &Value) {
         % 5;
     LOOK.set(i);
     REDUCE.set(v["reduce"] == true);
+    OPAQUE.set(v["opaque"] == true);
     set_accent(v["colour"].as_u64().unwrap_or(0) as usize);
 }
 pub fn palette() -> (&'static str, u32, u32, u32, u32) {
@@ -104,7 +160,7 @@ impl Effects {
                 mix(palette().2, accent(), 38),
                 52,
             );
-            d.panel([w / 2 - 160, y, 320, 50], palette().2, 50);
+            glass(d, [w / 2 - 160, y, 320, 50], 50, false);
             d.glyph([w / 2 - 142, y, 36, 50], 0xe73e, 17, accent());
             d.label([w / 2 - 106, y, 248, 50], s, 16, FG, true, true);
         }
@@ -189,4 +245,48 @@ pub unsafe fn shimmer(d: &Brush, [x, y, w, h]: Box4) {
         d.wash([t, y, 80, h], 0x12ffffff, 0x00ffffff, false);
         RestoreDC(d.0, saved);
     }
+}
+
+pub const SUB_LANGS: [(&str, &str); 7] = [
+    ("English", "eng"),
+    ("French", "fra"),
+    ("German", "deu"),
+    ("Spanish", "spa"),
+    ("Japanese", "jpn"),
+    ("Italian", "ita"),
+    ("Any language", ""),
+];
+pub fn subtitle_language(v: &Value) -> (&'static str, &'static str) {
+    SUB_LANGS[num(v, "subtitle_language").rem_euclid(SUB_LANGS.len() as i64) as usize]
+}
+pub fn home_order_name(v: &Value) -> &'static str {
+    ["Resume first", "Episodes first", "Recently added first"]
+        [num(v, "home_order").rem_euclid(3) as usize]
+}
+pub fn home_row(label: &str, config: &Value) -> (bool, i32) {
+    let group = match label {
+        "Continue watching" => 0,
+        "Next up" | "New episodes" => 1,
+        s if s.starts_with("Recently added") => 2,
+        _ => 3,
+    };
+    let order = [[0, 1, 2, 3], [1, 0, 2, 3], [1, 2, 0, 3]]
+        [num(config, "home_order").rem_euclid(3) as usize];
+    let key = ["home_resume", "home_episodes", "home_recent", "home_other"][group];
+    (config[key].as_bool().unwrap_or(true), order[group])
+}
+#[test]
+fn home_preferences() {
+    assert_eq!(home_row("Continue watching", &json!({})), (true, 0));
+    assert_eq!(
+        home_row(
+            "New episodes",
+            &json!({"home_order":1,"home_episodes":false})
+        ),
+        (false, 0)
+    );
+    assert_eq!(
+        home_row("Recently added movies", &json!({"home_order":2})),
+        (true, 0)
+    );
 }

@@ -154,12 +154,7 @@ impl Ui {
     ) {
         let [x, y, w, h] = r;
         let hover = !self.scrolling() && inside(r, self.mouse);
-        d.panel(r, border(), 16);
-        d.panel(
-            [x + 1, y + 1, w - 2, h - 2],
-            if hover { hot() } else { surface() },
-            14,
-        );
+        style::glass(d, r, style::GLASS_CORNER, hover);
         let big = h >= 95;
         let reserved = if on.is_some() {
             if big {
@@ -262,7 +257,12 @@ impl Ui {
         d.logo(left + 58, 20);
         d.label([left + 216, 12, 220, 55], "Settings", 23, FG, true, false);
         d.panel([left, 78, span, 1], border(), 0);
-        d.panel([left, top, rail, height - top - 20], surface(), 20);
+        style::glass(
+            d,
+            [left, top, rail, height - top - 20],
+            style::GLASS_CORNER,
+            false,
+        );
         d.label(
             [left + 16, top + 10, rail - 32, 26],
             "Preferences",
@@ -498,8 +498,72 @@ impl Ui {
                     Act::Reduce,
                     style::reduced()
                 );
+                toggle!(
+                    "Reduced transparency",
+                    "Use solid surfaces instead of glass.",
+                    Act::Transparency,
+                    self.hub.config["opaque"] == true
+                );
+                toggle!(
+                    "Ambient lighting",
+                    "Adapt the spotlight atmosphere to your artwork.",
+                    Act::ConfigToggle("ambient"),
+                    self.hub.enabled("ambient")
+                );
+                flush!();
+                y += 10;
+                self.settings_section(d, x, y, w, "Personalise Home");
+                y += 36;
+                item!(
+                    "Row order",
+                    "Choose the priority of your Home sections.",
+                    Act::HomeOrder,
+                    None,
+                    style::home_order_name(&self.hub.config)
+                );
+                toggle!(
+                    "Continue watching",
+                    "Display in-progress titles.",
+                    Act::ConfigToggle("home_resume"),
+                    self.hub.enabled("home_resume")
+                );
+                toggle!(
+                    "Next up and new episodes",
+                    "Display upcoming and newly added episodes.",
+                    Act::ConfigToggle("home_episodes"),
+                    self.hub.enabled("home_episodes")
+                );
+                toggle!(
+                    "Recently added",
+                    "Display recently added titles.",
+                    Act::ConfigToggle("home_recent"),
+                    self.hub.enabled("home_recent")
+                );
+                toggle!(
+                    "Recommendations and other rows",
+                    "Display watchlist, recommendations and library discovery.",
+                    Act::ConfigToggle("home_other"),
+                    self.hub.enabled("home_other")
+                );
             }
             Category::Playback => {
+                self.settings_section(d, x, y, w, "Subtitle preferences");
+                y += 36;
+                toggle!(
+                    "Subtitles by default",
+                    "Automatically select a subtitle track when available.",
+                    Act::ConfigToggle("subtitles"),
+                    self.hub.enabled("subtitles")
+                );
+                item!(
+                    "Subtitle language",
+                    "Prefer this language when a matching track exists.",
+                    Act::SubtitleLanguage,
+                    None,
+                    style::subtitle_language(&self.hub.config).0
+                );
+                flush!();
+                y += 10;
                 self.settings_section(d, x, y, w, "Previews");
                 y += 36;
                 toggle!(
@@ -760,7 +824,7 @@ impl Ui {
             _=>("Trusted update folder","Enter an absolute folder path for publisher-signed releases. Leave blank to disable.","C:\\Fynvi\\Releases"),
         };
         self.settings_heading(d, x, y, w, title, description);
-        d.panel([x, y + 96, w, 190], surface(), 18);
+        style::glass(d, [x, y + 96, w, 190], style::GLASS_CORNER, false);
         d.label([x + 18, y + 106, w - 36, 27], hint, 14, DIM, false, false);
         d.panel([x + 18, y + 140, w - 36, 48], border(), 12);
         d.panel([x + 19, y + 141, w - 38, 46], PANEL, 10);
@@ -834,6 +898,23 @@ impl Ui {
             Act::Accent(i) => {
                 self.hub.config["colour"] = json!(i);
                 style::apply(&self.hub.config);
+                self.hub.save();
+            }
+            Act::Transparency => {
+                self.hub.config["opaque"] = json!(!style::opaque());
+                style::apply(&self.hub.config);
+                self.hub.save();
+            }
+            Act::HomeOrder => {
+                self.hub.config["home_order"] =
+                    json!((num(&self.hub.config, "home_order") + 1).rem_euclid(3));
+                self.hub.save();
+            }
+            Act::SubtitleLanguage => {
+                self.hub.config["subtitle_memory"] = Value::Null;
+                self.hub.config["subtitle_language"] =
+                    json!((num(&self.hub.config, "subtitle_language") + 1)
+                        .rem_euclid(style::SUB_LANGS.len() as i64));
                 self.hub.save();
             }
             Act::ConfigToggle(key) => {

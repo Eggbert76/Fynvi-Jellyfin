@@ -9,6 +9,7 @@ pub(super) struct Pause {
     pub logo: Option<Image>,
     pub display: String,
     pub subtitle: String,
+    pub overview: String,
 }
 impl Drop for Pause {
     fn drop(&mut self) {
@@ -134,6 +135,16 @@ impl Pause {
                     19,
                     accent(),
                     true,
+                    false,
+                );
+            }
+            if !self.overview.is_empty() && b >= 500 {
+                d.label(
+                    [x, line + 45, tw.min(720), (b - line - 155).clamp(35, 110)],
+                    &self.overview,
+                    18,
+                    FG,
+                    false,
                     false,
                 );
             }

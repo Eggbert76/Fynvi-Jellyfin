@@ -88,6 +88,7 @@ pub fn dashboard_url(base: &str) -> String {
 #[derive(Default)]
 pub struct Activity {
     pub open: bool,
+    pub popover: bool,
     serial: u64,
     pending: bool,
     last: Option<Instant>,
@@ -476,4 +477,137 @@ fn ignores_closed_or_old_refresh() {
     a.result(a.serial, Ok(Snapshot::default()));
     assert!(a.snapshot.is_some());
     assert!(!a.pending);
+}
+
+impl Ui {
+    pub unsafe fn activity_popover(&mut self, d: &Brush, w: i32, h: i32) {
+        let pw = (w - 40).min(440);
+        let x = (w - (w / 40).clamp(20, 86).max(130) - pw).max(20);
+        let y = 76;
+        let rows = ((h - y - 100) / 86).clamp(1, 5) as usize;
+        let n = self
+            .activity
+            .snapshot
+            .as_ref()
+            .map_or(0, |s| s.streams.len());
+        let count = n.min(rows);
+        let max = n.saturating_sub(count);
+        self.activity.page = self.activity.page.min(max);
+        let ph = 112 + (count.max(1) as i32) * 86;
+        let streams = self
+            .activity
+            .snapshot
+            .as_ref()
+            .map(|s| {
+                s.streams
+                    .iter()
+                    .skip(self.activity.page)
+                    .take(count)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.hits.clear();
+        self.hits.push(([0, 77, w, h - 77], Act::Back));
+        self.hits.push(([0, 0, w, 76], Act::Back));
+        style::frost(d, [x, y, pw, ph], style::GLASS_CORNER);
+        d.label(
+            [x + 19, y + 8, pw - 108, 32],
+            "Server activity",
+            20,
+            FG,
+            true,
+            false,
+        );
+        d.label(
+            [x + 19, y + 41, pw - 108, 22],
+            &format!("{n} visible streams"),
+            14,
+            DIM,
+            false,
+            false,
+        );
+        self.icon_button(
+            d,
+            [x + pw - 88, y + 12, 34, 34],
+            0xe72c,
+            Act::ActivityRefresh,
+        );
+        self.icon_button(d, [x + pw - 46, y + 12, 34, 34], 0xe711, Act::Back);
+        if streams.is_empty() {
+            let msg = if self.activity.pending {
+                "Loading activity…"
+            } else if !self.activity.error.is_empty() {
+                "Unable to load activity. Try refresh."
+            } else {
+                "No active streams"
+            };
+            d.label([x + 16, y + 68, pw - 32, 72], msg, 16, DIM, false, true);
+        }
+        for (i, s) in streams.iter().enumerate() {
+            let yy = y + 69 + i as i32 * 86;
+            d.panel(
+                [x + 16, yy, pw - 32, 1],
+                style::mix(style::palette().2, FG, 13),
+                0,
+            );
+            d.label([x + 19, yy + 4, pw - 38, 24], &s.user, 17, FG, true, false);
+            d.label(
+                [x + 19, yy + 28, pw - 38, 21],
+                &s.title,
+                15,
+                FG,
+                false,
+                false,
+            );
+            d.label(
+                [x + 19, yy + 50, pw - 38, 20],
+                &format!(
+                    "{} · {}{}",
+                    s.device,
+                    s.method,
+                    if s.paused { " · Paused" } else { "" }
+                ),
+                13,
+                DIM,
+                false,
+                false,
+            );
+            let len = pw - 38;
+            d.panel([x + 19, yy + 74, len, 4], 0x464b58, 4);
+            if s.duration > 0 {
+                d.panel(
+                    [
+                        x + 19,
+                        yy + 74,
+                        (len as i64 * s.position.min(s.duration) / s.duration) as i32,
+                        4,
+                    ],
+                    accent(),
+                    4,
+                );
+            }
+        }
+        self.button(
+            d,
+            [x + 16, y + ph - 40, pw - 105, 30],
+            "View all activity",
+            Act::ServerActivity,
+            false,
+        );
+        if max > 0 {
+            self.icon_button(
+                d,
+                [x + pw - 78, y + ph - 40, 32, 30],
+                0xe76b,
+                Act::ActivityPage(-1),
+            );
+            self.icon_button(
+                d,
+                [x + pw - 39, y + ph - 40, 32, 30],
+                0xe76c,
+                Act::ActivityPage(1),
+            );
+        }
+    }
 }

@@ -692,6 +692,7 @@ impl Deck {
         let mut pane = std::mem::take(&mut self.dock_controls);
         pane.draw(parent, self.dock_rect, alpha, |d| {
             PatBlt(d.0, 0, 0, w, h, BLACKNESS);
+            style::glass(d, [7, h - 58, w - 14, 49], 24, false);
             d.label(
                 [13, 8, w - 108, 22],
                 &self.series_title,
@@ -714,7 +715,7 @@ impl Deck {
                 let hovered = hot == Some(action);
                 match action {
                     DockAction::Expand | DockAction::Close => {
-                        d.soft_panel(r, if hovered { 0xff465366 } else { 0xff28313d }, 38);
+                        style::glass(d, r, 38, hovered);
                         d.glyph(
                             r,
                             if action == DockAction::Close {

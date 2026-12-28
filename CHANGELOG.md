@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0-alpha.3 - Glass design preview
+
+- Shared glass materials, secondary controls, Settings cards, context popovers and toast styling; reduced-transparency preference.
+- Centred floating video console with full-height video, retained seek, track menus, volume, finish time and fullscreen auto-hide; coordinated compact-player styling.
+- Home activity popover with permitted streaming sessions, progress and playback method, plus the existing full activity view.
+- Personalised Home section priority and visibility, adaptive artwork tint, cinematic detail shelf, quick commands via Ctrl+K and first-sign-in personalisation prompt.
+- Subtitle default, preferred language, remembered language selection for matching tracks, and pause synopsis.
+- Corrected hero button vertical alignment and human-readable connection errors.
+- Direct2D Settings remains native; the full GPU-native library and advanced live refraction are not implemented in this preview.
+
 ## 3.0.0-alpha.1 - Rendering foundations
 
 - Extracted shared Rust models, endpoint handling, scroll physics and portable drawing commands into fynvi-core.

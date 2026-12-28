@@ -577,6 +577,22 @@ unsafe fn run(
             return Err(format!("Unsupported mpv option {k}"));
         }
     }
+    if let Some(p) = port {
+        let _ = set(
+            h,
+            c"sid".as_ptr(),
+            if p.subtitles {
+                c"auto".as_ptr()
+            } else {
+                c"no".as_ptr()
+            },
+        );
+        if p.subtitles {
+            if let Ok(lang) = CString::new(p.subtitle_language.as_str()) {
+                let _ = set(h, c"slang".as_ptr(), lang.as_ptr());
+            }
+        }
+    }
     if init(h) < 0 {
         return Err("Could not initialise mpv".into());
     }
@@ -655,6 +671,7 @@ unsafe fn run(
                     result
                 };
                 let mut tracks = vec![];
+                let mut preferred: Option<(i32, i64)> = None;
                 for i in 0..prop("track-list/count")
                     .parse::<usize>()
                     .unwrap_or(0)
@@ -664,6 +681,18 @@ unsafe fn run(
                     let kind = val("type");
                     if matches!(kind.as_str(), "audio" | "sub") {
                         if let Ok(id) = val("id").parse::<i64>() {
+                            if kind == "sub" && p.subtitles {
+                                let lang = val("lang");
+                                let wanted = &p.subtitle_language;
+                                let matches = wanted.is_empty()
+                                    || lang.eq_ignore_ascii_case(wanted)
+                                    || (lang.len() == 2 && wanted.starts_with(&lang));
+                                let score = if matches { 4 } else { 0 }
+                                    + if val("forced") != "yes" { 2 } else { 0 };
+                                if preferred.is_none_or(|(s, _)| score > s) {
+                                    preferred = Some((score, id));
+                                }
+                            }
                             tracks.push(deck::Track::new(
                                 kind == "audio",
                                 id,
@@ -675,6 +704,13 @@ unsafe fn run(
                             ));
                         }
                     }
+                }
+                if let Some((_, id)) = preferred {
+                    let id = CString::new(id.to_string()).unwrap();
+                    command(
+                        h,
+                        [c"set".as_ptr(), c"sid".as_ptr(), id.as_ptr(), null()].as_ptr(),
+                    );
                 }
                 let stats = format!(
                     "{} x {}    {}   {} fps    {}    {}",

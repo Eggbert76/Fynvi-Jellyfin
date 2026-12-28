@@ -155,7 +155,7 @@ impl Ui {
             style::mix(style::palette().2, FG, 23),
             26,
         );
-        d.panel([x, y, a, b], style::palette().2, 26);
+        style::frost(d, [x, y, a, b], style::GLASS_CORNER);
         d.label(
             [x + 20, y + 6, a - 40, 40],
             &title(&m.item),

@@ -7,6 +7,7 @@ pub enum Msg {
     Changed(String, String, context::Command, Res<()>),
     PauseLogo(String, Vec<u8>),
     Tracks(Vec<deck::Track>, String),
+    SubtitleChoice(String),
     Mixer(i32, bool, i64, i64),
     Ended,
     PlaybackData(String, Value),
@@ -26,6 +27,12 @@ pub enum Msg {
 #[derive(Clone)]
 pub enum Act {
     ServerActivity,
+    ActivityPopover,
+    QuickPalette,
+    Welcome(bool),
+    Transparency,
+    HomeOrder,
+    SubtitleLanguage,
     ActivityRefresh,
     ActivityPage(i32),
     Dashboard,
@@ -80,6 +87,8 @@ pub struct HeroCache {
 }
 pub struct Ui {
     pub activity: activity::Activity,
+    pub quick: bool,
+    pub welcome: bool,
     pub hub: hub::Hub,
     pub reels: Vec<(String, String)>,
     pub hero_cache: Option<HeroCache>,
@@ -208,6 +217,8 @@ impl Ui {
     unsafe fn reset_session(&mut self, expired: bool) {
         self.cancel_load();
         self.activity.close();
+        self.quick = false;
+        self.welcome = false;
         self.web_home = None;
         self.preview.clear();
         self.preview_manual = false;
@@ -393,6 +404,47 @@ impl Ui {
     pub unsafe fn action(&mut self, act: Act) {
         self.key_focus = None;
         self.hub.ctx.popup = None;
+        if matches!(act, Act::QuickPalette)
+            && self.api.is_some()
+            && self.deck.is_none()
+            && self.web_home.is_none()
+            && self.hub.editing.is_empty()
+        {
+            self.activity.close();
+            self.quick = !self.quick;
+            self.welcome = false;
+            if self.quick {
+                self.settings = false;
+                ShowWindow(self.edits[3], SW_SHOWNA);
+                SetFocus(self.edits[3]);
+            } else {
+                SetWindowTextW(self.edits[3], w("").as_ptr());
+                SetFocus(GetParent(self.edits[3]));
+            }
+            return;
+        }
+        if let Act::Welcome(settings) = act {
+            self.welcome = false;
+            self.hub.config["onboarded"] = json!(true);
+            self.hub.save();
+            if settings {
+                self.action(Act::Settings);
+            }
+            return;
+        }
+        if self.welcome {
+            self.welcome = false;
+            self.hub.config["onboarded"] = json!(true);
+            self.hub.save();
+        }
+        if self.quick && !matches!(act, Act::Focus) {
+            self.quick = false;
+            if matches!(act, Act::Back) {
+                SetWindowTextW(self.edits[3], w("").as_ptr());
+                SetFocus(GetParent(self.edits[3]));
+                return;
+            }
+        }
         if matches!(
             act,
             Act::Go(_)
@@ -434,7 +486,7 @@ impl Ui {
         }
         if self.activity.open {
             match act {
-                Act::Back | Act::ServerActivity => {
+                Act::Back | Act::ActivityPopover => {
                     self.activity.close();
                 }
                 Act::ActivityRefresh | Act::Reload => {
@@ -442,12 +494,14 @@ impl Ui {
                         self.activity.refresh(api, self.tx.clone());
                     }
                 }
+                Act::ServerActivity if self.activity.popover => self.activity.popover = false,
+                Act::ServerActivity => self.activity.close(),
                 Act::ActivityPage(n) => self.activity.shift(n),
                 _ => {}
             }
             return;
         }
-        if matches!(act, Act::ServerActivity)
+        if matches!(act, Act::ServerActivity | Act::ActivityPopover)
             && !self.busy
             && self.web_home.is_none()
             && self.hub.editing.is_empty()
@@ -462,6 +516,7 @@ impl Ui {
                 self.spotlight = None;
                 self.target = self.scroll;
                 self.activity.begin(api, self.tx.clone());
+                self.activity.popover = matches!(act, Act::ActivityPopover);
             }
             return;
         }
@@ -539,7 +594,16 @@ impl Ui {
             self.settings_state.invalidate();
         }
         match act {
-            Act::ServerActivity | Act::Dashboard | Act::ActivityRefresh | Act::ActivityPage(_) => {}
+            Act::ServerActivity
+            | Act::ActivityPopover
+            | Act::Dashboard
+            | Act::ActivityRefresh
+            | Act::ActivityPage(_)
+            | Act::QuickPalette
+            | Act::Welcome(_)
+            | Act::Transparency
+            | Act::HomeOrder
+            | Act::SubtitleLanguage => {}
             Act::WebHome => {
                 if self.settings {
                     self.settings_state.invalidate();
@@ -791,7 +855,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             Act::Play(start) => {
                 if let (Some(a), Some(v)) = (self.api.clone(), self.detail.clone()) {
                     self.busy = true;
-                    let (mut deck, port) =
+                    let (mut deck, mut port) =
                         match deck::Deck::open(GetParent(self.edits[0]), &v, start, tx.clone()) {
                             Ok(d) => d,
                             Err(e) => {
@@ -805,6 +869,13 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.hub.fx.inline.clear();
                     self.hub.fx.hovered = None;
                     self.spotlight = None;
+                    port.subtitles = self.hub.enabled("subtitles");
+                    port.subtitle_language = if txt(&self.hub.config, "subtitle_memory").is_empty()
+                    {
+                        style::subtitle_language(&self.hub.config).1.into()
+                    } else {
+                        txt(&self.hub.config, "subtitle_memory").to_owned()
+                    };
                     deck.prepare(&v, a.clone(), tx.clone(), txt(&self.hub.config, "discord"));
                     window::frame_mode(GetParent(self.edits[0]), false);
                     self.deck = Some(deck);
@@ -837,6 +908,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         while let Ok(msg) = self.rx.try_recv() {
             dirty = true;
             match msg {
+                Msg::SubtitleChoice(lang) => {
+                    self.hub.config["subtitle_memory"] = json!(lang);
+                    self.hub.save();
+                }
                 Msg::DashboardAccess(serial, result) => self.dashboard_result(serial, result),
                 Msg::PublicUpdate(serial, result) => self.settings_update_result(serial, result),
                 Msg::Activity(serial, result) => self.activity.result(serial, result),
@@ -940,7 +1015,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             let _ = session::save(&api);
                             self.api = Some(api);
                             SetWindowTextW(self.edits[2], w("").as_ptr());
-                            self.action(Act::Go(Page::Home))
+                            self.action(Act::Go(Page::Home));
+                            if !cfg!(test) && self.hub.config["onboarded"] != true {
+                                self.welcome = true;
+                            }
                         }
                         Err(e) => self.status = e,
                     }
@@ -1090,17 +1168,20 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub(crate) unsafe fn button(&mut self, d: &Brush, r: Box4, label: &str, a: Act, primary: bool) {
         let hot = inside(r, self.mouse) && !self.busy;
-        d.soft_panel(
-            r,
-            0xff000000
-                | match (primary, hot) {
-                    (true, true) => style::mix(accent(), FG, 24),
-                    (true, false) => accent(),
-                    (false, true) => style::mix(style::palette().2, accent(), 18),
-                    _ => style::palette().2,
-                },
-            style::SMALL_CORNER,
-        );
+        if primary {
+            d.soft_panel(
+                r,
+                0xff000000
+                    | if hot {
+                        style::mix(accent(), FG, 24)
+                    } else {
+                        accent()
+                    },
+                r[3],
+            );
+        } else {
+            style::glass(d, r, style::SMALL_CORNER, hot);
+        }
         d.label(r, label, 17, if primary { BG } else { FG }, true, true);
         self.hits.push((r, a))
     }
@@ -1248,7 +1329,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.hits.push(([0, 0, 214, 46], Act::WebHome));
             return;
         }
-        if self.activity.open {
+        if self.activity.open && !self.activity.popover {
             self.activity_view(d, width, height);
             self.hub.fx.finish(d, width, height);
             return;
@@ -1272,17 +1353,25 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         for (i, &edit) in self.edits.iter().enumerate() {
             let visible = if signed {
                 i == 3
-                    && self.detail.is_none()
+                    && (self.quick || self.detail.is_none())
                     && !self.settings
-                    && (GetFocus() == edit || GetWindowTextLengthW(edit) > 0)
+                    && (self.quick || GetFocus() == edit || GetWindowTextLengthW(edit) > 0)
             } else {
                 i < 3
             };
             if visible {
                 let (a, b, c) = if i == 3 {
                     {
-                        let (sx, sw) = search_rect(width, margin(width));
-                        (sx + 45, 27, sw - 92)
+                        let (sx, sw) = if self.quick {
+                            ((width - width.min(650)) / 2 + 22, width.min(650) - 44)
+                        } else {
+                            search_rect(width, margin(width))
+                        };
+                        if self.quick {
+                            (sx + 14, 151, sw - 28)
+                        } else {
+                            (sx + 45, 27, sw - 92)
+                        }
                     }
                 } else {
                     (x + 13, y + 158 + i as i32 * 77, 318)
@@ -1379,8 +1468,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let page = self.stack.last().map(|s| s.0.clone()).unwrap_or(Page::Home);
         let home = matches!(page, Page::Home);
         if let Some(v) = self.detail.clone() {
-            let h = ((height - 100) * 61 / 100).clamp(266, 840);
-            let y = 88;
+            let h = ((height - 80) * 64 / 100).clamp(266, 840);
+            let y = 78;
             if (self.prefs[4] || self.preview_manual)
                 && matches!(txt(&v, "Type"), "Series" | "Movie")
                 && self.status.is_empty()
@@ -1406,12 +1495,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             yy -= self.scroll;
             let mut sections = std::mem::take(&mut self.sections);
             if home {
-                sections.sort_by_key(|s| match s.0.as_str() {
-                    "Continue watching" => 1,
-                    "Next up" | "New episodes" => 2,
-                    "Recently added" => 3,
-                    _ => 4,
-                });
+                sections.sort_by_key(|s| style::home_row(&s.0, &self.hub.config).1);
             }
             if home && self.prefs[1] {
                 let features: Vec<_> = sections
@@ -1457,7 +1541,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
             }
             for (label, items) in &sections {
-                if items.is_empty() || (home && matches!(label.as_str(), "Libraries" | "Spotlight"))
+                if items.is_empty()
+                    || (home
+                        && (matches!(label.as_str(), "Libraries" | "Spotlight")
+                            || !style::home_row(label, &self.hub.config).0))
                 {
                     continue;
                 }
@@ -1827,6 +1914,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         self.navigation(d, width, &page);
         self.hub.fx.finish(d, width, height);
         self.popup_draw(d, width, height);
+        if self.activity.popover {
+            self.activity_popover(d, width, height);
+        }
+        if self.quick || self.welcome {
+            self.quick_draw(d, width, height);
+        }
     }
     pub unsafe fn navigation(&mut self, d: &Brush, width: i32, page: &Page) {
         let pad = margin(width);
@@ -1880,7 +1973,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else if width >= 1300 {
             505
         } else {
-            346
+            if width < 1120 {
+                285
+            } else {
+                346
+            }
         };
         let left = if width > 2200 {
             (width - navwidth) / 2
@@ -1889,6 +1986,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             brand + 145
         };
+        style::glass(d, [left - 5, 11, navwidth + 26, 56], 56, false);
         for (i, (name, act)) in [
             ("Home", Act::Go(Page::Home)),
             ("Movies", browse("Movies", "Movie")),
@@ -1916,7 +2014,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     && self.detail.is_none());
             let hot = inside(r, self.mouse);
             if active {
-                d.panel([x + r[2] / 2 - 15, 64, 30, 4], accent(), 4)
+                d.soft_panel([x + 4, 16, r[2] - 8, 44], 0x27000000 | FG, 44)
             }
             d.label(
                 r,
@@ -1963,12 +2061,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
         }
         self.icon_button(d, [right - 46, 16, 46, 46], 0xe713, Act::Settings);
-        if width >= 1300 {
-            self.icon_button(d, [right - 104, 16, 46, 46], 0xe716, Act::ServerActivity)
-        }
+        self.icon_button(d, [right - 104, 16, 46, 46], 0xe716, Act::ActivityPopover);
         if self.detail.is_none() && !self.settings {
             let (sx, sw) = search_rect(width, pad);
-            d.soft_panel([sx, 16, sw, 46], 0xe6000000 | style::palette().2, 46);
+            style::glass(d, [sx, 16, sw, 46], 46, false);
             d.glyph([sx + 2, 16, 43, 46], 0xe721, 19, DIM);
             if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
                 d.label(
@@ -2015,7 +2111,28 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             );
         }
         if show_art {
-            cinema_fade(d, full, (b / 3).max(170), 0x172436);
+            let id = txt(v, "Id");
+            let hue = if self.hub.enabled("ambient") && !style::opaque() {
+                let path = format!("/Items/{}/Images/", enc(id));
+                if let Some(c) = self.hub.fx.glows.get(id) {
+                    *c
+                } else if let Some(im) = self.art.iter().find_map(|(k, i)| {
+                    if k.starts_with(&path) && !k.contains("Logo") {
+                        i.as_ref()
+                    } else {
+                        None
+                    }
+                }) {
+                    let c = im.hue(d.0);
+                    self.hub.fx.glows.insert(id.to_owned(), c);
+                    c
+                } else {
+                    style::palette().4
+                }
+            } else {
+                style::palette().2
+            };
+            cinema_fade(d, full, (b / 3).max(170), style::mix(0x172436, hue, 25));
         }
         let pad = margin(a);
         let left = x + pad;
@@ -2178,7 +2295,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             font + 1,
             BG,
             true,
-            false,
+            true,
         );
         self.hits.push((
             button,
@@ -2190,7 +2307,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         ));
         let info = [left + button[2] + 10, base, btn * 2 + 32, btn];
         let info_hot = inside(info, self.mouse);
-        d.soft_panel(info, if info_hot { 0xe5344251 } else { 0xc51b2431 }, btn);
+        style::glass(d, info, btn, info_hot);
         d.glyph(
             [info[0] + 10, base, 26, btn],
             0xe946,
@@ -2617,16 +2734,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub(crate) unsafe fn icon_button(&mut self, d: &Brush, r: Box4, code: u32, act: Act) {
         let hot = inside(r, self.mouse);
-        d.soft_panel(
-            r,
-            0xe8000000
-                | if hot {
-                    style::mix(style::palette().2, accent(), 20)
-                } else {
-                    style::palette().2
-                },
-            r[3],
-        );
+        style::glass(d, r, r[3], hot);
         d.glyph(r, code, 17, if hot { accent() } else { FG });
         self.hits.push((r, act));
     }
@@ -2953,7 +3061,7 @@ fn margin(w: i32) -> i32 {
 }
 fn search_rect(w: i32, pad: i32) -> (i32, i32) {
     let span = if w < 1050 {
-        158
+        130
     } else if w >= 1800 {
         379
     } else if w >= 1300 {
@@ -2961,10 +3069,7 @@ fn search_rect(w: i32, pad: i32) -> (i32, i32) {
     } else {
         213
     };
-    (
-        w - pad.max(130) - span - if w >= 1300 { 122 } else { 60 },
-        span,
-    )
+    (w - pad.max(130) - span - 122, span)
 }
 
 fn badges(v: &Value) -> Vec<(String, u32)> {
@@ -3090,5 +3195,91 @@ pub unsafe fn cinema_fade(d: &Brush, [x, y, a, b]: Box4, top: i32, tint: u32) {
             alpha[i + 1] << 24 | bg,
             true,
         );
+    }
+}
+
+impl Ui {
+    unsafe fn quick_draw(&mut self, d: &Brush, w: i32, h: i32) {
+        if self.welcome && self.busy {
+            return;
+        }
+        let pw = w.min(650) - 16;
+        let x = (w - pw) / 2;
+        let y = 80;
+        d.wash([0, 0, w, h], 0xa1080c12, 0xc0080c12, true);
+        self.hits.clear();
+        self.hits.push(([0, 77, w, h - 77], Act::Back));
+        self.hits.push(([0, 0, w, 76], Act::Back));
+        if self.welcome {
+            style::frost(d, [x, y, pw, 300], 40);
+            d.logo(x + 24, y + 24);
+            d.label(
+                [x + 24, y + 78, pw - 48, 44],
+                "Make Fynvi yours",
+                32,
+                FG,
+                true,
+                false,
+            );
+            d.label([x+24,y+130,pw-48,58],"Choose your look, playback and subtitle preferences. Subtitles are enabled by default.",17,DIM,false,false);
+            self.button(
+                d,
+                [x + 24, y + 216, (pw - 60) / 2, 46],
+                "Browse library",
+                Act::Welcome(false),
+                true,
+            );
+            self.button(
+                d,
+                [x + 36 + (pw - 60) / 2, y + 216, (pw - 60) / 2, 46],
+                "Personalise",
+                Act::Welcome(true),
+                false,
+            );
+            return;
+        }
+        style::frost(d, [x, y, pw, 345], 40);
+        d.label(
+            [x + 24, y + 8, pw - 80, 44],
+            "Search & commands",
+            24,
+            FG,
+            true,
+            false,
+        );
+        self.icon_button(d, [x + pw - 54, y + 10, 38, 38], 0xe711, Act::Back);
+        style::glass(d, [x + 16, y + 58, pw - 32, 44], 20, false);
+        self.button(
+            d,
+            [x + 16, y + 111, pw - 32, 38],
+            "Search library",
+            Act::Search,
+            true,
+        );
+        for (i, (label, act)) in [
+            ("Home", Act::Go(Page::Home)),
+            ("Movies", browse("Movies", "Movie")),
+            ("Series", browse("Series", "Series")),
+            ("Settings", Act::Settings),
+            ("Server activity", Act::ServerActivity),
+            ("Refresh library", Act::Reload),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cw = (pw - 48) / 2;
+            self.button(
+                d,
+                [
+                    x + 16 + (i % 2) as i32 * (cw + 16),
+                    y + 162 + (i / 2) as i32 * 54,
+                    cw,
+                    44,
+                ],
+                label,
+                act,
+                false,
+            );
+        }
     }
 }

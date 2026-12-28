@@ -7,6 +7,8 @@ use super::*;
 pub use console::*;
 pub struct Port {
     pub wid: usize,
+    pub subtitles: bool,
+    pub subtitle_language: String,
     pub commands: Receiver<String>,
     pub updates: Sender<Msg>,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -90,7 +92,7 @@ impl Deck {
             Self {
                 pause: Default::default(),
                 controls: Default::default(),
-                console: Console::default(),
+                console: Console::with_updates(updates.clone()),
                 host,
                 tx,
                 cancel: cancel.clone(),
@@ -130,6 +132,8 @@ impl Deck {
             },
             Port {
                 wid: host as usize,
+                subtitles: true,
+                subtitle_language: "eng".into(),
                 commands,
                 updates,
                 cancel,
@@ -319,9 +323,12 @@ impl Deck {
         }
         let floating = self.full.is_some() || self.controls.mini.is_some();
         let mut changed = header_changed
-            | self
-                .pause
-                .step(self.paused && self.ready && self.controls.mini.is_none());
+            | self.pause.step(
+                self.paused
+                    && self.ready
+                    && self.controls.mini.is_none()
+                    && (cfg!(test) || self.last.elapsed().as_secs() >= 3),
+            );
         {
             // Native video children sometimes receive movement instead of the root.
             let parent = GetParent(self.host);
@@ -394,12 +401,12 @@ impl Deck {
             && self.console.drag == 0
             && self.size.1 < self.video_size.1
         {
-            let top = self.video_size.1 - self.reveal_height();
+            let top = self.video_size.1 - self.reveal_height() - console::GLASS_GAP;
             if top < self.video_size.1
                 && SetWindowPos(
                     self.console.glass,
                     null_mut(),
-                    0,
+                    console::console_x(self.video_size.0),
                     top,
                     0,
                     0,
@@ -427,7 +434,11 @@ impl Deck {
             return;
         }
         let bottom = y - self.size.1;
-        if bottom < 0 {
+        if bottom < 0
+            || x < console::console_x(self.size.0)
+            || x >= console::console_x(self.size.0) + console::console_width(self.size.0)
+            || bottom >= BAR
+        {
             if self.controls.last_click.is_some_and(|(t, xx, yy)| {
                 t.elapsed().as_millis() < GetDoubleClickTime() as u128
                     && (xx - x).abs() < 6
@@ -465,6 +476,7 @@ impl Deck {
     pub fn prepare(&mut self, v: &Value, api: Api, tx: Sender<Msg>, discord: &str) {
         let id = txt(v, "Id").to_owned();
         self.controls.id = id.clone();
+        self.pause.overview = txt(v, "Overview").to_owned();
         self.pause.display = if txt(v, "SeriesName").is_empty() {
             txt(v, "Name")
         } else {

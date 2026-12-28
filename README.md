@@ -32,7 +32,7 @@ Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated d
 Screenshots use fictional demonstration data and original placeholder artwork. No films, television episodes or recordings are distributed.
 
 
-> **3.0 Alpha 1 — Rendering foundations:** Experimental build from the development branch. Settings uses the new native renderer; Home, library and player retain the 2.x renderer. Install separately in Program Files\Fynvi Alpha, with a fresh profile. See the [architecture notes](docs/3.0-architecture.md). The [latest stable release](https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest) remains recommended for everyday use.
+> **3.0 Alpha 3 — Glass:** Experimental design preview: floating playback console, shared glass materials, Home personalisation, activity popover, command palette and subtitle defaults. Installs separately from stable. The full GPU-native library migration is still outstanding. See the [architecture notes](docs/3.0-architecture.md).
 ## Install
 
 1. Keep your stable Fynvi installation. Run the Alpha 1 setup from this branch's local build output. Choose a separate installation directory (by default, `C:\Program Files\Fynvi Alpha`).

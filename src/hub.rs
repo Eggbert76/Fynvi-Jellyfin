@@ -236,6 +236,12 @@ impl Ui {
     ) {
         let series = txt(v, "Type") == "Series";
         let person = txt(v, "Type") == "Person";
+        style::glass(
+            d,
+            [x - 10, y - 7, width + 20, (height + 5).max(1)],
+            style::GLASS_CORNER,
+            false,
+        );
         let api = self.api.as_ref().unwrap();
         let saved = self.hub.saved(api).iter().any(|a| a["Id"] == v["Id"]);
         let mut left = x;

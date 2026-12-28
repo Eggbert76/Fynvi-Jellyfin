@@ -632,7 +632,10 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     }
     assert_eq!(u.settings_state.scroll, u.settings_state.limit);
     u.render(&Brush(mem), 936, 552);
-    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Reduce)));
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a, Act::ConfigToggle("home_other"))));
     u.action(Act::SettingsPage(settings::Category::Server));
     u.settings_state.dashboard_pending = true;
     let serial = u.settings_state.serial;
@@ -686,6 +689,15 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             dump(mem, width, height, "activity");
         }
     }
+    u.activity.popover = true;
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ServerActivity)));
+    assert!(u
+        .hits
+        .iter()
+        .all(|(_, a)| !matches!(a, Act::Now(_) | Act::Open(_))));
+    u.action(Act::ServerActivity);
+    assert!(u.activity.open && !u.activity.popover);
     u.action(Act::Dashboard);
     assert!(u.activity.open && u.web_home.is_none());
     u.activity.snapshot.as_mut().unwrap().admin = false;
@@ -693,6 +705,11 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
     u.action(Act::Back);
     assert!(!u.activity.open);
+    u.action(Act::QuickPalette);
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.quick && u.hits.iter().any(|(_, a)| matches!(a, Act::Search)));
+    u.action(Act::Back);
+    assert!(!u.quick);
     u.prefs = [false; 5];
     u.render(&Brush(mem), 936, 552);
     assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Spotlight(_))));
