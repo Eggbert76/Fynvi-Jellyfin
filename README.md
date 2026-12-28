@@ -31,13 +31,14 @@ Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated d
 
 Screenshots use fictional demonstration data and original placeholder artwork. No films, television episodes or recordings are distributed.
 
+Fynvi 3.0 adds a floating playback console, Home customisation, subtitle defaults, a live server activity popover and Ctrl+K quick commands.
 
-> **3.0 Alpha 3 — Glass:** Experimental design preview: floating playback console, shared glass materials, Home personalisation, activity popover, command palette and subtitle defaults. Installs separately from stable. The full GPU-native library migration is still outstanding. See the [architecture notes](docs/3.0-architecture.md).
 ## Install
 
-1. Keep your stable Fynvi installation. Run the Alpha 1 setup from this branch's local build output. Choose a separate installation directory (by default, `C:\Program Files\Fynvi Alpha`).
-2. Setup installs verified playback and WebView2 components. Internet and administrator approval are required.
-3. Launch Fynvi Alpha from Start and sign in again. Its profile is independent of stable. Automatic stable updates are disabled in this preview.
+1. If you installed a previous AppData/MSI edition of Luma, uninstall it in Windows Settings > Apps first. Your session and preferences are retained.
+2. Download the latest [Windows x64 installer](https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest). Follow the wizard to choose an installation directory (by default, `C:\Program Files\Fynvi`) and optional desktop shortcut. Administrator approval is required.
+   Existing machine-wide Luma users can upgrade in place using the same installation directory. Existing profiles remain in `%LOCALAPPDATA%\Luma`; new profiles use `%LOCALAPPDATA%\Fynvi`.
+3. Setup downloads and verifies the playback engine and WebView2 components before finishing. Jellyfin Media Player is not required. Launch Fynvi and connect to your Jellyfin server.
 
 **Requirements:** Windows 10 (1809 or later) or 11 x64, a working Jellyfin server and internet access during installation. Native corner rounding requires Windows 11.
 

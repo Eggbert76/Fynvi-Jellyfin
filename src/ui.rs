@@ -1986,7 +1986,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.panel([0, 0, width, 77], BG, 0);
         }
         let big = width >= 1800;
-        let back = self.settings || self.detail.is_some() || self.stack.len() > 1;
+        let primary = matches!(page, Page::Home)
+            || matches!(page,Page::Browse(name,_,0) if matches!(name.as_str(),"Movies"|"Series"|"Favourites"));
+        let back = self.settings || self.detail.is_some() || (!primary && self.stack.len() > 1);
         if back {
             self.icon_button(d, [l, 17, 44, 44], 0xe72b, Act::Back)
         }

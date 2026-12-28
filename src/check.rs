@@ -531,6 +531,25 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             .count(),
         1
     );
+    let original_stack = u.stack.clone();
+    for (name, offset, back) in [
+        ("Movies", 0, false),
+        ("Series", 0, false),
+        ("Favourites", 0, false),
+        ("Search", 0, true),
+        ("Movies", 60, true),
+    ] {
+        let page = Page::Browse(name.into(), String::new(), offset);
+        u.stack.push((page.clone(), 0));
+        u.hits.clear();
+        u.navigation(&Brush(mem), 1180, &page);
+        assert_eq!(
+            u.hits.iter().any(|(_, a)| matches!(a, Act::Back)),
+            back,
+            "{name} offset {offset}"
+        );
+    }
+    u.stack = original_stack;
     u.action(Act::Settings);
     u.render(&Brush(mem), 936, 552);
     let order = u.focus_order(936, 552);

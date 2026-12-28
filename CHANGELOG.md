@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0 - Glass
+
+- Keep Home, Movies, Series and Favourites aligned without a redundant Back button. Search, title details, paged results and Settings retain their return controls.
+- Personalise Home, use Ctrl+K for quick actions and check permitted live streams from the activity popover.
+- Enjoy floating playback controls, a clearer mini-player and configurable subtitle defaults.
+- Refine navigation with smooth transitions, rounded glass surfaces, theme previews and independent reduced motion and transparency preferences.
+- Upgrade the existing stable installation in place. Alpha profiles stay separate.
+
 ## 3.0.0-alpha.4.1 - Navigation and edges
 
 - Remove tab backgrounds and animate the active underline and page entrance. Respect reduced motion.

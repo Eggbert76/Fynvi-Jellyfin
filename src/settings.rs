@@ -728,9 +728,9 @@ impl Ui {
                 y += 36;
                 let current = format!("Fynvi {}", env!("CARGO_PKG_VERSION"));
                 let status = if self.settings_state.checking {
-                    "Checking GitHub for updates…".to_string()
+                    "Checking GitHub for updatesΓÇª".to_string()
                 } else if self.settings_state.update_status.is_empty() {
-                    "Alpha preview. Install later alpha builds manually.".into()
+                    "Check the official stable GitHub release.".into()
                 } else {
                     self.settings_state.update_status.clone()
                 };
@@ -740,9 +740,9 @@ impl Ui {
                     Act::CheckUpdate,
                     None,
                     if self.settings_state.checking {
-                        "Checking…"
+                        "CheckingΓÇª"
                     } else {
-                        "More info"
+                        "Check now"
                     }
                 );
                 if self.settings_state.update_available {
@@ -756,15 +756,15 @@ impl Ui {
                 }
                 let folder = txt(&self.hub.config, "updates").to_string();
                 item!(
-                    "Trusted update folder (stable only)",
+                    "Trusted update folder",
                     if folder.is_empty() {
-                        "Disabled in alpha to protect the stable installation."
+                        "Optional signed local release source (advanced)."
                     } else {
                         &folder
                     },
-                    Act::CheckUpdate,
+                    Act::EditSetting("updates"),
                     None,
-                    "More info"
+                    "Configure"
                 );
                 flush!();
                 y += 10;
@@ -780,7 +780,7 @@ impl Ui {
                 if self.settings_state.repair_help {
                     flush!();
                     d.panel([x, y, w, 76], surface(), 14);
-                    d.label([x+16,y+6,w-32,60],"Rerun the same Fynvi Alpha installer. Your alpha settings and Jellyfin session are retained.",15,DIM,false,false);
+                    d.label([x+16,y+6,w-32,60],"Rerun the same Fynvi installer. Your settings and Jellyfin session are retained.",15,DIM,false,false);
                     y += 84;
                 }
                 item!(

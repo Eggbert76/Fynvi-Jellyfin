@@ -236,7 +236,7 @@ pub unsafe fn launch() {
     let h = CreateWindowExW(
         0,
         class.as_ptr(),
-        w("Fynvi Alpha").as_ptr(),
+        w("Fynvi").as_ptr(),
         (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
