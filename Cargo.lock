@@ -4,11 +4,19 @@ version = 4
 
 [[package]]
 name = "Fynvi"
-version = "2.7.2"
+version = "3.0.0-alpha.1"
 dependencies = [
+ "fynvi-core",
  "serde_json",
  "windows",
  "windows-sys",
+]
+
+[[package]]
+name = "fynvi-core"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

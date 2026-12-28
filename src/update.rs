@@ -5,6 +5,12 @@ const RELEASE_API: &str = "/repos/Eggbert76/Luma-Jellyfin/releases/latest";
 const REBRAND_API: &str = "/repos/Eggbert76/Fynvi-Jellyfin/releases/latest";
 const REBRAND_PAGE: &str = "https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest";
 pub fn public_status() -> Result<(String, bool), String> {
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        return Err(
+            "Alpha builds are updated manually; stable releases will not replace this preview."
+                .into(),
+        );
+    }
     let bytes = crate::server::Api::public_get(REBRAND_API)
         .or_else(|_| crate::server::Api::public_get(RELEASE_API))?;
     release_status(&bytes, env!("CARGO_PKG_VERSION"))
@@ -124,6 +130,9 @@ fn valid(v: &str, exe: &[u8], sig: &[u8]) -> bool {
     }
 }
 pub fn launch() -> Option<()> {
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        return None;
+    }
     let root = crate::hub::root();
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("options.json")).ok()?).ok()?;

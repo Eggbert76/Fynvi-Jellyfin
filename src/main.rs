@@ -18,20 +18,7 @@ use server::*;
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-type Res<T> = Result<T, String>;
-type Section = (String, Vec<Value>);
-#[derive(Clone)]
-enum Page {
-    Home,
-    Browse(String, String, usize),
-    Series(String, String),
-}
-fn txt<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or("")
-}
-fn num(v: &Value, k: &str) -> i64 {
-    v[k].as_i64().unwrap_or(0)
-}
+use fynvi_core::{num, txt, Page, Res, Section};
 mod paint;
 mod settings;
 mod style;
@@ -39,6 +26,7 @@ use paint::*;
 mod ui;
 use ui::*;
 mod frame_clock;
+mod native;
 mod runtime;
 mod update;
 mod window;

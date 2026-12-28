@@ -27,17 +27,7 @@ fn handle(p: *mut c_void) -> Res<Handle> {
         Ok(Handle(p))
     }
 }
-pub fn enc(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
+pub use fynvi_core::{enc, normalize, parse};
 #[derive(Clone, Default)]
 pub struct Api {
     pub base: String,
@@ -47,77 +37,6 @@ pub struct Api {
     pub expired: Arc<AtomicBool>,
     pub proxy: bool,
     pub cancel: Option<Arc<AtomicBool>>,
-}
-pub fn parse(s: &str) -> Res<(&str, u16, String, bool)> {
-    let (ssl, rest) = if let Some(s) = s.strip_prefix("https://") {
-        (true, s)
-    } else {
-        (
-            false,
-            s.strip_prefix("http://")
-                .ok_or("Include http:// or https://")?,
-        )
-    };
-    let (addr, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let default_port = if ssl { 443 } else { 80 };
-    let port_of = |s: &str| {
-        s.parse::<u16>()
-            .ok()
-            .filter(|p| *p > 0)
-            .ok_or("Invalid port")
-    };
-    let (host, port) = if let Some(rest) = addr.strip_prefix('[') {
-        let (host, suffix) = rest.split_once(']').ok_or("Invalid IPv6 address")?;
-        if host.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err("Invalid IPv6 address".into());
-        }
-        let port = if suffix.is_empty() {
-            default_port
-        } else {
-            port_of(suffix.strip_prefix(':').ok_or("Invalid IPv6 port")?)?
-        };
-        (host, port)
-    } else if let Some((a, b)) = addr.split_once(':') {
-        (a, port_of(b)?)
-    } else {
-        (addr, default_port)
-    };
-    if host.is_empty()
-        || (!addr.starts_with('[')
-            && !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
-        || !path
-            .bytes()
-            .all(|b| b"/._-~%".contains(&b) || b.is_ascii_alphanumeric())
-    {
-        return Err("Enter your server root, without /web or query parameters".into());
-    }
-    Ok((
-        host,
-        port,
-        if path.is_empty() {
-            String::new()
-        } else {
-            format!("/{path}")
-        },
-        ssl,
-    ))
-}
-pub fn normalize(s: &str) -> Res<String> {
-    let s = s.trim().trim_end_matches('/');
-    let s = if s.contains("://") {
-        s.to_owned()
-    } else {
-        format!("https://{s}")
-    };
-    let s = s
-        .trim_end_matches("/web/index.html")
-        .trim_end_matches("/web")
-        .trim_end_matches('/')
-        .to_owned();
-    parse(&s)?;
-    Ok(s)
 }
 impl Api {
     pub fn is_expired(&self) -> bool {

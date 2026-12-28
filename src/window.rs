@@ -236,7 +236,7 @@ pub unsafe fn launch() {
     let h = CreateWindowExW(
         0,
         class.as_ptr(),
-        w("Fynvi").as_ptr(),
+        w("Fynvi Alpha").as_ptr(),
         (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
@@ -348,6 +348,8 @@ pub unsafe fn launch() {
         ui: u,
         buffer,
         desktop: Default::default(),
+        native: None,
+        native_failed: false,
     }));
     SetWindowLongPtrW(h, GWLP_USERDATA, (&*state as *const RefCell<View>) as isize);
     if !cfg!(test) {
@@ -415,20 +417,24 @@ pub unsafe fn launch() {
                 continue;
             }
             if m.message == WM_MOUSEMOVE && (over || u.mouse.0 >= r.right - 120 && u.mouse.1 < 32) {
-                let dc = GetDC(h);
-                BitBlt(
-                    dc,
-                    r.right - 120,
-                    0,
-                    120,
-                    32,
-                    guard.buffer.dc,
-                    r.right - 120,
-                    0,
-                    SRCCOPY,
-                );
-                caption(h, dc, r.right);
-                ReleaseDC(h, dc);
+                if guard.native.is_some() {
+                    InvalidateRect(h, null(), 0);
+                } else {
+                    let dc = GetDC(h);
+                    BitBlt(
+                        dc,
+                        r.right - 120,
+                        0,
+                        120,
+                        32,
+                        guard.buffer.dc,
+                        r.right - 120,
+                        0,
+                        SRCCOPY,
+                    );
+                    caption(h, dc, r.right);
+                    ReleaseDC(h, dc);
+                }
             }
         }
         let u = &mut guard.ui;
@@ -953,6 +959,8 @@ struct View {
     desktop: desktop::Desktop,
     ui: Ui,
     buffer: Surface,
+    native: Option<native::NativeRenderer>,
+    native_failed: bool,
 }
 impl View {
     unsafe fn gpu(&mut self, h: HWND) -> bool {
@@ -1012,6 +1020,53 @@ impl View {
         if w <= 0 || height <= 0 || IsIconic(h) != 0 || dc.is_null() {
             return;
         }
+        // Settings is the first migrated screen. Never draw across native
+        // edit controls, WebView2 or the embedded video window.
+        let eligible = !cfg!(test)
+            && w >= 640
+            && height >= 380
+            && self.ui.settings
+            && self.ui.hub.editing.is_empty()
+            && self.ui.hub.pending.is_none()
+            && self.ui.hub.fx.startup.is_none()
+            && !self.ui.activity.open
+            && self.ui.web_home.is_none()
+            && self.ui.deck.is_none()
+            && !RESIZING.get()
+            && self.ui.hub.enabled("gpu");
+        if eligible && !self.native_failed {
+            self.desktop.gpu = None;
+            if self.native.is_none() {
+                self.native = native::NativeRenderer::new(h, (w, height)).ok();
+            }
+            if let Some(renderer) = self.native.as_mut() {
+                self.ui.settings_state.native_active = true;
+                let u = &mut self.ui;
+                let scene = native::record(w, height, || {
+                    let brush = Brush::native();
+                    u.render(&brush, w, height);
+                    u.draw_focus(&brush, w, height);
+                    caption(h, null_mut(), w);
+                });
+                if renderer.draw(&scene) {
+                    if u.spotlight.is_none() && u.preview.selected() {
+                        u.preview.clear();
+                    }
+                    self.buffer.rendered = (0, 0);
+                    return;
+                }
+            }
+            // EndDraw/device loss: immediately fall back to the proven path,
+            // and retry on the next visit rather than looping on failure.
+            self.native_failed = true;
+        }
+        if self.native.take().is_some() {
+            self.buffer.rendered = (0, 0);
+        }
+        if !self.ui.settings || !self.ui.hub.enabled("gpu") {
+            self.native_failed = false;
+        }
+        self.ui.settings_state.native_active = false;
         let u = &mut self.ui;
         let buf = &mut self.buffer;
         if let Some(web) = u.web_home.as_mut() {

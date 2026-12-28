@@ -564,10 +564,26 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     }
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ServerActivity)));
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+    let mut native_target =
+        native::NativeRenderer::test_target(h, (936, 552)).expect("Direct2D render target");
     for (category, _, _) in settings::Category::ALL {
         u.action(Act::SettingsPage(category));
         for (width, height) in [(936, 552), (1440, 800), (3440, 1440)] {
             u.render(&Brush(mem), width, height);
+            let legacy_hits: Vec<_> = u.hits.iter().map(|(r, _)| *r).collect();
+            u.settings_state.native_active = true;
+            let scene = native::record(width, height, || u.render(&Brush::native(), width, height));
+            assert!(scene.balanced() && !scene.commands.is_empty());
+            assert_eq!(
+                legacy_hits,
+                u.hits.iter().map(|(r, _)| *r).collect::<Vec<_>>()
+            );
+            assert!(
+                native_target.draw(&scene),
+                "native Settings {:?} {width}x{height}",
+                category
+            );
+            u.settings_state.native_active = false;
             assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
             assert!(u.hits.iter().all(|(r, _)| r[0] >= 0
                 && r[1] >= 0
@@ -600,6 +616,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             }
         }
     }
+    drop(native_target);
     u.action(Act::SettingsPage(settings::Category::Appearance));
     u.render(&Brush(mem), 936, 552);
     assert!(u.settings_state.limit > 0);

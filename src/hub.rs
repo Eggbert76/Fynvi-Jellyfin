@@ -16,13 +16,18 @@ fn select_root(base: &std::path::Path, exists: impl Fn(&std::path::Path) -> bool
         previous
     }
 }
+fn alpha_root(base: &std::path::Path) -> PathBuf {
+    base.join("Fynvi Alpha")
+}
 pub fn root() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        select_root(
-            &PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()),
-            |p| p.is_dir(),
-        )
+        let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
+        if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+            alpha_root(&base)
+        } else {
+            select_root(&base, |p| p.is_dir())
+        }
     })
     .clone()
 }
@@ -35,6 +40,7 @@ fn rebrand_profile_root() {
         base.join("Luma")
     );
     assert_eq!(select_root(base, |_| true), base.join("Fynvi"));
+    assert_eq!(alpha_root(base), base.join("Fynvi Alpha"));
 }
 pub fn key(a: &Api) -> String {
     hash(&(a.base.as_str(), a.user.as_str()))

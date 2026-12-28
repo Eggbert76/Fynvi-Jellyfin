@@ -116,10 +116,40 @@ impl CardDc {
 }
 pub struct Brush(pub HDC);
 impl Brush {
+    // Only migrated screens receive a native brush. Legacy paths continue to
+    // use a valid memory DC, including player overlays and bitmap artwork.
+    pub fn native() -> Self {
+        Self(null_mut())
+    }
+    pub unsafe fn clip(&self, [x, y, w, h]: Box4) -> i32 {
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::PushClip([x, y, w, h]));
+            0
+        } else {
+            let saved = SaveDC(self.0);
+            IntersectClipRect(self.0, x, y, x + w, y + h);
+            saved
+        }
+    }
+    pub unsafe fn unclip(&self, saved: i32) {
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::PopClip);
+        } else {
+            RestoreDC(self.0, saved);
+        }
+    }
     /// Antialiased, alpha-aware rounded surface for prominent controls.
     /// Leave the fast GDI panel path for dense scrolling thumbnail grids.
     pub unsafe fn soft_panel(&self, [x, y, w, h]: Box4, argb: u32, corner: i32) {
         if w <= 0 || h <= 0 {
+            return;
+        }
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::Fill {
+                rect: [x, y, w, h],
+                argb,
+                radius: corner.clamp(0, w.min(h)) as f32 / 2.,
+            });
             return;
         }
         let mut g = null_mut();
@@ -158,6 +188,14 @@ impl Brush {
         if a <= 0 || b <= 0 {
             return;
         }
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::Fill {
+                rect: [x, y, a, b],
+                argb: 0xff000000 | style::tone(c),
+                radius: r.clamp(0, a.min(b)) as f32 / 2.,
+            });
+            return;
+        }
         let brush = GetStockObject(DC_BRUSH) as HBRUSH;
         let old_colour = SetDCBrushColor(self.0, rgb(style::tone(c)));
         if r == 0 {
@@ -190,6 +228,18 @@ impl Brush {
         bold: bool,
         center: bool,
     ) {
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::Text {
+                rect: [x, y, a, b],
+                text: s.to_owned(),
+                size,
+                argb: 0xff000000 | c,
+                bold,
+                center,
+                icon: false,
+            });
+            return;
+        }
         if !visible(self.0, [x, y, a, b]) {
             return;
         }
@@ -567,6 +617,18 @@ impl Image {
 }
 impl Brush {
     pub unsafe fn glyph(&self, [x, y, a, b]: Box4, code: u32, size: i32, color: u32) {
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::Text {
+                rect: [x, y, a, b],
+                text: char::from_u32(code).unwrap_or('?').to_string(),
+                size,
+                argb: 0xff000000 | color,
+                bold: false,
+                center: true,
+                icon: true,
+            });
+            return;
+        }
         if matches!(
             code,
             0xe768
@@ -758,6 +820,15 @@ impl Brush {
         DeleteObject(f);
     }
     pub unsafe fn wash(&self, [x, y, a, b]: Box4, from: u32, to: u32, vertical: bool) {
+        if self.0.is_null() {
+            native::submit(fynvi_core::scene::Command::Gradient {
+                rect: [x, y, a, b],
+                from,
+                to,
+                vertical,
+            });
+            return;
+        }
         if !visible(self.0, [x, y, a, b]) {
             return;
         }

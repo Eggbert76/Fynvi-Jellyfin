@@ -143,49 +143,7 @@ pub(crate) fn title(v: &Value) -> String {
         txt(v, "Name").into()
     }
 }
-/// Critically damped motion keeps velocity between wheel events and retains
-/// subpixel precision. A reversal discards outstanding travel immediately.
-#[derive(Default)]
-pub(crate) struct ScrollMotion {
-    position: f64,
-    velocity: f64,
-}
-impl ScrollMotion {
-    pub(crate) fn reset(&mut self, at: i32) {
-        self.position = at as f64;
-        self.velocity = 0.;
-    }
-    fn step(&mut self, current: i32, target: i32, dt: f64, smooth: bool) -> i32 {
-        if !smooth || current == target {
-            self.reset(target);
-            return target;
-        }
-        if self.position.round() as i32 != current {
-            self.reset(current);
-        }
-        let error = self.position - target as f64;
-        // Closed form critical damping: frame-rate independent, no overshoot.
-        let omega = 19.;
-        let t = dt.clamp(0., 0.25);
-        let c = self.velocity + omega * error;
-        let decay = (-omega * t).exp();
-        let next_error = (error + c * t) * decay;
-        let vel = (self.velocity - omega * c * t) * decay;
-        let next = target as f64 + next_error;
-        self.position = next.clamp(
-            current.min(target) as f64 - 0.49,
-            current.max(target) as f64 + 0.49,
-        );
-        self.velocity = vel;
-        let pixel = self.position.round() as i32;
-        if pixel == target || (next_error.abs() < 0.55 && vel.abs() < 12.) {
-            self.reset(target);
-            target
-        } else {
-            pixel
-        }
-    }
-}
+pub use fynvi_core::ScrollMotion;
 #[test]
 fn scroll_response() {
     let mut m = ScrollMotion::default();

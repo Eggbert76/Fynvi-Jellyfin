@@ -1,0 +1,8 @@
+[package]
+name = "fynvi-core"
+version = "3.0.0-alpha.1"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[dependencies]
+serde_json = "1"

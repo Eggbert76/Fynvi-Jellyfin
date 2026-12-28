@@ -1,12 +1,11 @@
-# Fynvi 2.7.2 - User guide
+# Fynvi 3.0 Alpha 1 - User guide
 
-Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
+Run the alpha setup wizard in a separate directory (default C:\Program Files\Fynvi Alpha). Keep your existing stable installation. Setup downloads and verifies the playback engine and Microsoft WebView2 components before completing. Internet access and administrator approval are required. Launch Fynvi Alpha from the Start menu and sign in separately. Repair by rerunning the same alpha installer. The alpha installer is unsigned; the stable update channel is disabled.
 
-Run Fynvi-2.7.2-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
-
+In Settings, enable GPU presentation under Playback and check the footer for "Direct2D native renderer". If unavailable, the compatibility renderer is used. The remaining library and player still use their existing rendering paths. Report rendering, focus, resizing or playback regressions before the next alpha.
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
-Fynvi saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Fynvi\session.bin (or the existing Luma profile directory). Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Fynvi and remove this file. No password is saved to disk by Fynvi.
+Fynvi saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Fynvi Alpha\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Fynvi and remove this file. No password is saved to disk by Fynvi.
 
 
 ## Version 2.7.2

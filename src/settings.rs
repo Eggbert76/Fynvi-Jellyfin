@@ -21,6 +21,7 @@ impl Category {
 }
 #[derive(Default)]
 pub struct Settings {
+    pub native_active: bool,
     pub category: Category,
     pub scroll: i32,
     pub target: i32,
@@ -328,6 +329,18 @@ impl Ui {
                 false,
                 false,
             );
+            d.label(
+                [left + 16, height - 40, rail - 32, 18],
+                if self.settings_state.native_active {
+                    "Direct2D native renderer"
+                } else {
+                    "Compatibility renderer"
+                },
+                12,
+                DIM,
+                false,
+                false,
+            );
         }
         if !self.hub.editing.is_empty() {
             self.hits.clear();
@@ -358,8 +371,7 @@ impl Ui {
         };
         self.settings_heading(d, x, top, w, title, description);
         let clip_top = top + 86;
-        let saved = SaveDC(d.0);
-        IntersectClipRect(d.0, x, clip_top, x + w, bottom);
+        let saved = d.clip([x, clip_top, w, bottom - clip_top]);
         let start = self.hits.len();
         let mut y = clip_top - self.settings_state.scroll;
         let row = if roomy { 112 } else { 76 };
@@ -630,7 +642,7 @@ impl Ui {
                 let status = if self.settings_state.checking {
                     "Checking GitHub for updates…".to_string()
                 } else if self.settings_state.update_status.is_empty() {
-                    "Check the official stable GitHub release.".into()
+                    "Alpha preview. Install later alpha builds manually.".into()
                 } else {
                     self.settings_state.update_status.clone()
                 };
@@ -642,7 +654,7 @@ impl Ui {
                     if self.settings_state.checking {
                         "Checking…"
                     } else {
-                        "Check now"
+                        "More info"
                     }
                 );
                 if self.settings_state.update_available {
@@ -656,15 +668,15 @@ impl Ui {
                 }
                 let folder = txt(&self.hub.config, "updates").to_string();
                 item!(
-                    "Trusted update folder",
+                    "Trusted update folder (stable only)",
                     if folder.is_empty() {
-                        "Optional signed local release source (advanced)."
+                        "Disabled in alpha to protect the stable installation."
                     } else {
                         &folder
                     },
-                    Act::EditSetting("updates"),
+                    Act::CheckUpdate,
                     None,
-                    "Configure"
+                    "More info"
                 );
                 flush!();
                 y += 10;
@@ -680,15 +692,8 @@ impl Ui {
                 if self.settings_state.repair_help {
                     flush!();
                     d.panel([x, y, w, 76], surface(), 14);
-                    d.label([x+16,y+6,w-32,60],"Run the latest Fynvi installer again. Your settings and Jellyfin session are retained. Get the installer from the official release page.",15,DIM,false,false);
+                    d.label([x+16,y+6,w-32,60],"Rerun the same Fynvi Alpha installer. Your alpha settings and Jellyfin session are retained.",15,DIM,false,false);
                     y += 84;
-                    item!(
-                        "Official installer",
-                        "Download from the Fynvi GitHub releases page.",
-                        Act::ReleasePage,
-                        None,
-                        "Open"
-                    );
                 }
                 item!(
                     "Export diagnostics",
@@ -708,7 +713,7 @@ impl Ui {
         }
         flush!();
         let _ = col;
-        RestoreDC(d.0, saved);
+        d.unclip(saved);
         // Don't allow clipped controls to consume clicks in the fixed header.
         let mut items = self.hits.split_off(start);
         items.retain_mut(|(r, _)| {
@@ -851,6 +856,13 @@ impl Ui {
                 SendMessageW(self.edits[0], 0xb1, 0, -1);
             }
             Act::CheckUpdate => {
+                if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+                    self.settings_state.update_status =
+                        "Alpha builds are updated manually. Your stable installation is separate."
+                            .into();
+                    self.settings_state.checking = false;
+                    return true;
+                }
                 if !self.settings_state.checking {
                     self.settings_state.checking = true;
                     self.settings_state.update_available = false;

@@ -1,18 +1,18 @@
-; Fynvi 2.7.2 - traditional, machine-wide Windows setup.
+; Fynvi 3.0.0-alpha.1 - traditional, machine-wide Windows setup.
 ; Runtime files are downloaded from their publishers during setup and never
 ; bundled/rehosted by Fynvi. Their digests match runtime.ps1.
-#define AppVersion "2.7.2"
+#define AppVersion "3.0.0-alpha.1"
 
 [Setup]
-AppId={{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}
-AppName=Fynvi
+AppId={{914BD484-BDEE-4F3D-A382-249472E502BE}
+AppName=Fynvi Alpha
 AppVersion={#AppVersion}
 AppPublisher=Fynvi
 AppPublisherURL=https://github.com/Eggbert76/Fynvi-Jellyfin
 AppSupportURL=https://github.com/Eggbert76/Fynvi-Jellyfin/issues
 AppUpdatesURL=https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest
-DefaultDirName={autopf}\Fynvi
-DefaultGroupName=Fynvi
+DefaultDirName={autopf}\Fynvi Alpha
+DefaultGroupName=Fynvi Alpha
 UsePreviousGroup=no
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -24,8 +24,8 @@ DisableDirPage=no
 DisableProgramGroupPage=yes
 LicenseFile=LICENSE
 SetupIconFile=target\installer\fynvi.ico
-UninstallDisplayIcon={app}\Fynvi.exe
-UninstallDisplayName=Fynvi
+UninstallDisplayIcon={app}\FynviAlpha.exe
+UninstallDisplayName=Fynvi Alpha
 OutputDir=outputs
 OutputBaseFilename=Fynvi-{#AppVersion}-Setup
 Compression=lzma2/max
@@ -34,32 +34,26 @@ ArchiveExtraction=full
 SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion={#AppVersion}.0
-VersionInfoProductName=Fynvi
-VersionInfoDescription=Fynvi Windows Setup
+VersionInfoVersion=3.0.0.0
+VersionInfoProductName=Fynvi Alpha
+VersionInfoDescription=Fynvi Alpha Windows Setup
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "target\release\Fynvi.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "target\release\Fynvi.exe"; DestDir: "{app}"; DestName: "FynviAlpha.exe"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{tmp}\mpv\libmpv-2.dll"; DestDir: "{app}"; Flags: external ignoreversion; ExternalSize: 123267584
 Source: "{tmp}\webview\runtimes\win-x64\native\WebView2Loader.dll"; DestDir: "{app}"; Flags: external ignoreversion; ExternalSize: 165968
 
-[InstallDelete]
-; The previous installation is recognised by the unchanged Inno AppId and exact installation path.
-Type: files; Name: "{app}\Luma.exe"; Check: IsLegacyUpgrade
-Type: files; Name: "{commonprograms}\Luma\Luma.lnk"; Check: IsLegacyUpgrade
-Type: files; Name: "{commondesktop}\Luma.lnk"; Check: IsLegacyUpgrade
-
 [Icons]
-Name: "{group}\Fynvi"; Filename: "{app}\Fynvi.exe"; WorkingDir: "{app}"
-Name: "{commondesktop}\Fynvi"; Filename: "{app}\Fynvi.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\Fynvi Alpha"; Filename: "{app}\FynviAlpha.exe"; WorkingDir: "{app}"
+Name: "{commondesktop}\Fynvi Alpha"; Filename: "{app}\FynviAlpha.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Fynvi.exe"; Description: "Launch Fynvi"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\FynviAlpha.exe"; Description: "Launch Fynvi Alpha"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const
@@ -105,27 +99,6 @@ begin
     RaiseException('Downloaded archive checksum mismatch: ' + BaseName);
 end;
 
-function IsLegacyUpgrade: Boolean;
-var PreviousName, PreviousPath: String;
-begin
-  Result := RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}_is1', 'DisplayName', PreviousName) and
-    (CompareText(PreviousName, 'Luma') = 0) and
-    RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}_is1', 'Inno Setup: App Path', PreviousPath) and
-    (CompareText(RemoveBackslashUnlessRoot(PreviousPath), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0);
-end;
-
-function InitializeSetup: Boolean;
-begin
-  Result := True;
-  { A machine-wide installer cannot safely remove an old per-user MSI in every
-    elevation context. Avoid silently leaving two registered installations. }
-  if FileExists(ExpandConstant('{localappdata}\Programs\Luma\Luma.exe')) then begin
-    Log('Previous per-user Luma installation detected.');
-    SuppressibleMsgBox('An earlier AppData edition of Luma is installed. Uninstall it in Windows Settings > Apps first, then run this installer again. Your Jellyfin session and preferences are kept.', mbInformation, MB_OK, IDOK);
-    Result := False;
-  end;
-end;
-
 procedure InitializeWizard;
 begin
   DownloadPage := CreateDownloadPage('Downloading playback components',
@@ -139,7 +112,7 @@ function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoType
 begin
   Result := MemoDirInfo + NewLine + NewLine + MemoTasksInfo + NewLine + NewLine +
     'Setup will download the verified playback engine and WebView2 components if required.' + NewLine +
-    'Your personal Fynvi settings will be preserved.';
+    'Alpha uses a separate profile. Your stable Fynvi settings will be preserved.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -149,6 +122,10 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+  if FileExists(ExpandConstant('{app}\Fynvi.exe')) or FileExists(ExpandConstant('{app}\Luma.exe')) then begin
+    Result := 'Choose a separate directory for Fynvi Alpha. Do not install over a stable release.';
+    Exit;
+  end;
   TmpDir := ExpandConstant('{tmp}');
   MPVFile := TmpDir + '\mpv\libmpv-2.dll';
   WebFile := TmpDir + '\webview\runtimes\win-x64\native\WebView2Loader.dll';

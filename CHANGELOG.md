@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-alpha.1 - Rendering foundations
+
+- Extracted shared Rust models, endpoint handling, scroll physics and portable drawing commands into fynvi-core.
+- Added a direct Direct2D/DirectWrite Settings renderer, with compatibility fallback when unavailable. Existing library and video paths are retained.
+- Added native scene and layout parity checks across five Settings categories and three window sizes.
+- Installed separately from stable with an isolated profile, separate shortcuts and stable updates disabled.
+- This is a development preview; native GPU performance and clean-machine installation need physical testing.
+
 ## 2.7.2 - High-refresh scrolling
 
 - Scroll frames now use a monitor-aware high-resolution waitable timer, paced independently of network and playback polling. Missed frames are skipped, not queued, and the timer stops when scrolling settles.
