@@ -484,6 +484,7 @@ impl Ui {
                     "Watchlist".into(),
                     "Search or request in Seerr".into(),
                     "Seerr requests".into(),
+                    "Server activity / dashboard   F7".into(),
                 ],
             ) {
                 1 => {
@@ -510,6 +511,7 @@ impl Ui {
                         }
                     }
                 }
+                5 => self.action(Act::ServerActivity),
                 n @ (3 | 4) => {
                     let query = read(self.edits[3]);
                     let path = if n == 4 {

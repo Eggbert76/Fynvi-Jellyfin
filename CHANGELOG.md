@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1 - Window frame maintenance
+
+- Restore the custom Luma frame reliably after playback and prevent legacy non-client painting while browsing or editing settings.
+
+## 2.2.0 - Server activity
+
+- Live now-playing view with user, device, playback method, pause state and progress.
+- Embedded Jellyfin administrator dashboard with normal server authentication.
+- Fixed update checks and installer URLs after the GitHub repository rename.
+
 ## 2.1.1 — Windows installer
 
 - Traditional machine-wide installation wizard with an installation directory, optional desktop icon and Finish page.

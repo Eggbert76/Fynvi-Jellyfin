@@ -113,7 +113,7 @@ impl Api {
     }
     pub fn auth(&self) -> String {
         format!(
-            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="2.1.1", Token="{}""#,
+            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="2.2.1", Token="{}""#,
             self.device, self.token
         )
     }

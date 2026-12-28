@@ -196,7 +196,10 @@ impl Web {
         };
         #[cfg(not(test))]
         let url = home_url(base);
-        let url = if seerr || base.contains("/web/index.html#/details?id=") {
+        let url = if seerr
+            || base.contains("/web/index.html#/details?id=")
+            || base.ends_with("/web/index.html#/dashboard")
+        {
             base.to_string()
         } else {
             url

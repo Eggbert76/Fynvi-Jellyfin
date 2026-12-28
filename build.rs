@@ -54,8 +54,8 @@ fn main() {
         r#"1 ICON "luma.ico"
 1 24 "glass.manifest"
 1 VERSIONINFO
-FILEVERSION 2,1,1,0
-PRODUCTVERSION 2,1,1,0
+FILEVERSION 2,2,0,0
+PRODUCTVERSION 2,2,0,0
 FILETYPE 1
 BEGIN
 BLOCK "StringFileInfo"
@@ -64,8 +64,8 @@ BLOCK "080904b0"
 BEGIN
 VALUE "ProductName", "Luma\0"
 VALUE "FileDescription", "Luma for Jellyfin\0"
-VALUE "FileVersion", "2.1.1\0"
-VALUE "ProductVersion", "2.1.1\0"
+VALUE "FileVersion", "2.2.1\0"
+VALUE "ProductVersion", "2.2.1\0"
 END
 END
 BLOCK "VarFileInfo"

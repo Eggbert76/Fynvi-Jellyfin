@@ -45,6 +45,7 @@ fn main() {
     }
     unsafe { window::launch() }
 }
+mod activity;
 #[cfg(test)]
 mod check;
 mod context;

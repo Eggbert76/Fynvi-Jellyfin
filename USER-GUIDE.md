@@ -1,13 +1,21 @@
-# Luma 2.1.1 — User guide
+# Luma 2.2.0 — User guide
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Luma-2.1.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Luma. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Luma.exe and are removed with Luma. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Luma is closed. The installer is unsigned.
+Run Luma-2.2.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Luma. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Luma.exe and are removed with Luma. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Luma is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, including its scheme and port, for example http://192.168.1.50:8096. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names and IPv4 addresses work. Reverse proxy subpaths are supported.
 
 Luma saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Luma\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Luma and remove this file. No password is saved to disk by Luma.
 
+
+## Version 2.2.1
+
+Improved restoration of the custom Windows frame after video playback.
+
+## Version 2.2.0
+
+Open Server activity with F7, the people icon in the wide toolbar, or Explore > Server activity. Playback refreshes every 10 seconds while visible. Administrators can see all active streams and open the embedded Jellyfin dashboard; other accounts see only their own sessions. The dashboard uses the existing Jellyfin Web profile and may require a separate sign-in. Check for updates now uses the renamed Luma-Jellyfin repository.
 
 ## Version 2.1.1
 

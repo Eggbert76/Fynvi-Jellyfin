@@ -480,8 +480,38 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         u.render(&Brush(mem), 936, 555);
         dump(mem, 936, 555, "settings");
     }
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ServerActivity)));
     u.action(Act::Back);
     assert!(!u.settings);
+    u.activity.open = true;
+    u.activity.snapshot = Some(activity::Snapshot {
+        admin: true,
+        streams: vec![activity::Stream {
+            user: "Demo viewer".into(),
+            title: "Demo series / Episode one".into(),
+            device: "Luma / Desktop".into(),
+            method: "Direct Play".into(),
+            paused: false,
+            position: 300000000,
+            duration: 600000000,
+        }],
+    });
+    for (width, height) in [(936, 555), (1440, 800), (3440, 1440)] {
+        u.render(&Brush(mem), width, height);
+        assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+        assert!(u
+            .hits
+            .iter()
+            .any(|(_, a)| matches!(a, Act::ActivityRefresh)));
+        if std::env::var_os("LUMA_PREVIEW").is_some() && width == 1440 {
+            dump(mem, width, height, "activity");
+        }
+    }
+    u.activity.snapshot.as_mut().unwrap().admin = false;
+    u.render(&Brush(mem), 936, 555);
+    assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+    u.action(Act::Back);
+    assert!(!u.activity.open);
     u.prefs = [false; 5];
     u.render(&Brush(mem), 936, 552);
     assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Spotlight(_))));

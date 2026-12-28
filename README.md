@@ -25,6 +25,7 @@ Luma brings a responsive, cinematic library and an integrated desktop player to 
 - Integrated libmpv playback with Direct Play, remux and transcoding negotiation, subtitle and audio selection, timeline previews where available, volume controls, next-episode countdown and estimated finish time.
 - Fullscreen with auto-hiding controls, compact always-on-top player, controller navigation and Windows taskbar controls.
 - Five themes, reduced motion, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
+- Live server playback activity with playback method and progress, plus embedded Jellyfin administration for administrators.
 
 ![Luma playback controls](docs/play1440.png)
 

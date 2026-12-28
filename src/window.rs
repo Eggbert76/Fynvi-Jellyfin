@@ -29,14 +29,18 @@ unsafe fn work_area(h: HWND) -> Option<MONITORINFO> {
 unsafe fn custom_top_level(h: HWND) -> bool {
     CUSTOM.get() && GetWindowLongW(h, GWL_STYLE) as u32 & (WS_CHILD | WS_POPUP) == 0
 }
+unsafe fn frame_needs_repair(h: HWND) -> bool {
+    !CUSTOM.get() || GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION != 0
+}
 pub unsafe fn frame_mode(h: HWND, custom: bool) {
-    if CUSTOM.replace(custom) != custom {
-        let flags = GetWindowLongW(h, GWL_STYLE) as u32;
-        let flags = if custom {
-            flags & !WS_CAPTION
-        } else {
-            flags | WS_CAPTION
-        };
+    let previous = CUSTOM.replace(custom);
+    let current = GetWindowLongW(h, GWL_STYLE) as u32;
+    let flags = if custom {
+        current & !WS_CAPTION
+    } else {
+        current | WS_CAPTION
+    };
+    if previous != custom || flags != current {
         SetWindowLongW(h, GWL_STYLE, flags as i32);
         SetWindowPos(
             h,
@@ -62,6 +66,8 @@ pub unsafe fn frame_mode(h: HWND, custom: bool) {
             }
         }
     }
+    DwmSetWindowAttribute(h, 20, &1, 4);
+    DwmSetWindowAttribute(h, 35, &rgb(BG), 4);
     corners(h);
 }
 unsafe fn caption(h: HWND, dc: HDC, w: i32) {
@@ -92,6 +98,9 @@ unsafe fn caption(h: HWND, dc: HDC, w: i32) {
 unsafe extern "system" fn proc(h: HWND, m: u32, p: usize, l: isize) -> isize {
     match m {
         WM_NCCALCSIZE if CUSTOM.get() => 0,
+        // In custom mode Windows must not paint a second, legacy non-client frame.
+        WM_NCPAINT if custom_top_level(h) => 0,
+        WM_NCACTIVATE if custom_top_level(h) => DefWindowProcW(h, m, p, -1),
         WM_NCHITTEST if CUSTOM.get() => {
             let mut pt = POINT {
                 x: l as i16 as i32,
@@ -247,8 +256,6 @@ pub unsafe fn launch() {
     // Windows supplies WS_CAPTION when creating an overlapped window.
     // Apply our frame after creation, before the first show.
     frame_mode(h, true);
-    DwmSetWindowAttribute(h, 20, &1, 4);
-    DwmSetWindowAttribute(h, 35, &rgb(BG), 4);
     let f = font(17, false);
     let edits = std::array::from_fn(|i| {
         let e = CreateWindowExW(
@@ -280,6 +287,7 @@ pub unsafe fn launch() {
     );
     let (tx, rx) = channel();
     let mut u = Ui {
+        activity: Default::default(),
         hub: Default::default(),
         reels: Vec::new(),
         hero_cache: None,
@@ -347,6 +355,12 @@ pub unsafe fn launch() {
         if m.message == WM_TIMER && m.hwnd == h {
             let View { desktop, ui, .. } = &mut *guard;
             desktop.update(h, ui);
+            // Playback uses the native frame; browsing and text entry always
+            // use Luma's custom chrome. Recover from stale window styles.
+            if ui.deck.is_none() && frame_needs_repair(h) {
+                frame_mode(h, true);
+                InvalidateRect(h, null(), 0);
+            }
         }
         let u = &mut guard.ui;
         let mut draw = true;
@@ -425,6 +439,14 @@ pub unsafe fn launch() {
             {
                 u.popup_at(u.mouse);
             }
+            WM_KEYDOWN
+                if m.wParam == 118
+                    && u.api.is_some()
+                    && u.deck.is_none()
+                    && u.web_home.is_none() =>
+            {
+                u.action(Act::ServerActivity)
+            }
             WM_KEYDOWN if m.wParam == 117 && u.api.is_some() && u.deck.is_none() => {
                 u.action(Act::WebHome)
             }
@@ -440,6 +462,10 @@ pub unsafe fn launch() {
                         .tick([0, 46, rc.right, rc.bottom - 46])
                 {
                     u.web_home = None;
+                    u.activity.dashboard = false;
+                    if u.activity.open {
+                        u.hub.fx.toast("Unable to start Jellyfin dashboard.");
+                    }
                     u.status = "Unable to start Jellyfin Web. Check the WebView2 runtime.".into();
                     draw = true;
                 }
@@ -447,7 +473,11 @@ pub unsafe fn launch() {
             WM_APP if m.hwnd == h => {}
             WM_TIMER if m.hwnd == h => {
                 draw = u.poll();
-                if u.deck.is_none() && u.hub.pending.is_none() && u.hub.ctx.popup.is_none() {
+                if !u.activity.open
+                    && u.deck.is_none()
+                    && u.hub.pending.is_none()
+                    && u.hub.ctx.popup.is_none()
+                {
                     draw |= u.animate();
                     let inline = u
                         .hub
@@ -568,6 +598,16 @@ pub unsafe fn launch() {
                     }
                 }
             }
+            WM_MOUSEWHEEL if u.activity.open => {
+                u.activity.shift(-((m.wParam >> 16) as i16).signum() as i32);
+            }
+            WM_KEYDOWN if u.activity.open => match m.wParam {
+                27 => u.action(Act::Back),
+                116 => u.action(Act::ActivityRefresh),
+                33 | 37 => u.action(Act::ActivityPage(-1)),
+                34 | 39 => u.action(Act::ActivityPage(1)),
+                _ => draw = false,
+            },
             WM_MOUSEWHEEL if u.detail.is_none() && !u.settings => {
                 u.scroll_by(-((m.wParam >> 16) as i16 as i32) * 3 / 2);
                 draw = false;
@@ -891,6 +931,16 @@ unsafe fn resize_check(h: HWND, state: &RefCell<View>) {
     assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION, WS_CAPTION);
     frame_mode(h, true);
     assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION, 0);
+    // Simulate Windows reintroducing the native caption without changing our
+    // custom-mode flag. Reapplying the mode must still repair the style.
+    SetWindowLongW(
+        h,
+        GWL_STYLE,
+        (GetWindowLongW(h, GWL_STYLE) as u32 | WS_CAPTION) as i32,
+    );
+    assert!(frame_needs_repair(h));
+    frame_mode(h, true);
+    assert!(!frame_needs_repair(h));
     let info = work_area(h).unwrap();
     let mut bounds = MINMAXINFO::default();
     SendMessageW(

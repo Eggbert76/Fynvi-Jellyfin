@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 pub enum Msg {
+    Activity(u64, Res<activity::Snapshot>),
     Changed(String, String, context::Command, Res<()>),
     PauseLogo(String, Vec<u8>),
     Tracks(Vec<deck::Track>, String),
@@ -20,6 +21,10 @@ pub enum Msg {
 }
 #[derive(Clone)]
 pub enum Act {
+    ServerActivity,
+    ActivityRefresh,
+    ActivityPage(i32),
+    Dashboard,
     Menu(Value),
     Look(usize),
     Reduce,
@@ -59,6 +64,7 @@ pub struct HeroCache {
     hits: Vec<(Box4, Act)>,
 }
 pub struct Ui {
+    pub activity: activity::Activity,
     pub hub: hub::Hub,
     pub reels: Vec<(String, String)>,
     pub hero_cache: Option<HeroCache>,
@@ -142,6 +148,66 @@ impl Ui {
     pub unsafe fn action(&mut self, act: Act) {
         self.hub.ctx.popup = None;
         self.hero_cache = None;
+        if self.activity.open {
+            match act {
+                Act::Back | Act::ServerActivity | Act::WebHome if self.web_home.is_some() => {
+                    self.web_home = None;
+                    self.activity.dashboard = false;
+                    self.hub.seerr = false;
+                    if let Some(api) = self.api.clone() {
+                        self.activity.refresh(api, self.tx.clone());
+                    }
+                }
+                Act::Back | Act::ServerActivity => {
+                    self.activity.close();
+                }
+                Act::ActivityRefresh | Act::Reload => {
+                    if let Some(api) = self.api.clone() {
+                        self.activity.refresh(api, self.tx.clone());
+                    }
+                }
+                Act::ActivityPage(n) => self.activity.shift(n),
+                Act::Dashboard if self.activity.snapshot.as_ref().is_some_and(|s| s.admin) => {
+                    if let Some(api) = &self.api {
+                        let parent = GetParent(self.edits[0]);
+                        let mut r = RECT::default();
+                        GetClientRect(parent, &mut r);
+                        self.hub.seerr = false;
+                        self.web_home = web::Web::open(
+                            parent,
+                            &activity::dashboard_url(&api.base),
+                            [0, 46, r.right, r.bottom - 46],
+                            false,
+                        );
+                        self.activity.dashboard = self.web_home.is_some();
+                        if !self.activity.dashboard {
+                            self.hub
+                                .fx
+                                .toast("WebView2 unavailable. Repair the installation.");
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if matches!(act, Act::ServerActivity)
+            && !self.busy
+            && self.web_home.is_none()
+            && self.hub.editing.is_empty()
+            && self.hub.pending.is_none()
+            && self.deck.is_none()
+        {
+            if let Some(api) = self.api.clone() {
+                self.preview.clear();
+                self.hub.fx.inline.clear();
+                self.hub.fx.hovered = None;
+                self.spotlight = None;
+                self.target = self.scroll;
+                self.activity.begin(api, self.tx.clone());
+            }
+            return;
+        }
         if self.busy {
             return;
         }
@@ -172,6 +238,7 @@ impl Ui {
             self.settings = false
         }
         match act {
+            Act::ServerActivity | Act::Dashboard | Act::ActivityRefresh | Act::ActivityPage(_) => {}
             Act::WebHome => {
                 self.hub.seerr = false;
                 if self.web_home.take().is_none() {
@@ -304,6 +371,7 @@ impl Ui {
                 }
             }
             Act::Logout => {
+                self.activity.close();
                 session::forget();
                 if let Some(api) = self.api.take() {
                     thread::spawn(move || {
@@ -388,6 +456,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub unsafe fn poll(&mut self) -> bool {
         let mut dirty = false;
+        if self.activity.due() {
+            if let Some(api) = self.api.clone() {
+                self.activity.refresh(api, self.tx.clone());
+                dirty = true;
+            }
+        }
         if let Some((_, t)) = &self.hub.pending {
             if t.elapsed().as_secs() >= 8 {
                 self.action(Act::PlayNext);
@@ -398,6 +472,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         while let Ok(msg) = self.rx.try_recv() {
             dirty = true;
             match msg {
+                Msg::Activity(serial, result) => self.activity.result(serial, result),
                 Msg::More(serial, data) => {
                     if serial == self.hub.serial && self.detail.is_some() && self.deck.is_none() {
                         self.detail = Some(data["item"].clone());
@@ -714,7 +789,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.label([52, 0, 170, 46], "Back to Luma", 16, FG, true, false);
             d.label(
                 [width - 385, 0, 245, 46],
-                if self.hub.seerr {
+                if self.activity.dashboard {
+                    "Dashboard     /     F6"
+                } else if self.hub.seerr {
                     "Seerr     /     F6"
                 } else {
                     "Jellyfin Web     /     F6"
@@ -725,6 +802,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 true,
             );
             self.hits.push(([0, 0, 214, 46], Act::WebHome));
+            return;
+        }
+        if self.activity.open {
+            self.activity_view(d, width, height);
+            self.hub.fx.finish(d, width, height);
             return;
         }
         if !self.hub.editing.is_empty() {
@@ -838,7 +920,14 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Act::Reduce,
                 style::reduced(),
             );
-            d.label([x, y, sw, 42], "Appearance", 29, FG, true, false);
+            self.button(
+                d,
+                [x + sw - 403, y, 182, 36],
+                "Server activity   F7",
+                Act::ServerActivity,
+                false,
+            );
+            d.label([x, y, sw - 410, 42], "Appearance", 29, FG, true, false);
             for (i, label) in [
                 "Show preview labels",
                 "Featured titles on Home",
@@ -875,7 +964,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             d.label(
                 [x, y + 368, sw, 32],
-                &format!("Luma 2.1.1     /     {}", self.api.as_ref().unwrap().base),
+                &format!("Luma 2.2.1     /     {}", self.api.as_ref().unwrap().base),
                 16,
                 DIM,
                 false,
@@ -1463,7 +1552,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         self.icon_button(d, [right - 46, 16, 46, 46], 0xe713, Act::Settings);
         if width >= 1300 {
-            self.icon_button(d, [right - 104, 16, 46, 46], 0xe72c, Act::Reload)
+            self.icon_button(d, [right - 104, 16, 46, 46], 0xe716, Act::ServerActivity)
         }
         if self.detail.is_none() && !self.settings {
             let (sx, sw) = search_rect(width, pad);
@@ -1889,7 +1978,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
     }
     pub fn scrolling(&self) -> bool {
-        self.scroll != self.target && !self.busy && self.detail.is_none() && !self.settings
+        !self.activity.open
+            && self.scroll != self.target
+            && !self.busy
+            && self.detail.is_none()
+            && !self.settings
     }
     pub fn scroll_by(&mut self, pixels: i32) {
         if self.busy {

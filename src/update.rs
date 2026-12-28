@@ -1,24 +1,17 @@
 use std::{fs, io::Write, path::Path};
 use windows::{core::PCWSTR, Win32::Security::Cryptography::*};
+const RELEASE_API: &str = "/repos/Eggbert76/Luma-Jellyfin/releases/latest";
+const RELEASE_PAGE: &str = "https://github.com/Eggbert76/Luma-Jellyfin/releases/latest";
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn check_public() {
+    use std::sync::atomic::Ordering;
+    if CHECKING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     std::thread::spawn(|| unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let result = crate::server::Api::public_get("/repos/Eggbert76/Luma/releases/latest")
-            .and_then(|bytes| {
-                serde_json::from_slice::<serde_json::Value>(&bytes)
-                    .map_err(|_| "Invalid release response".into())
-            })
-            .and_then(|release| {
-                let tag = release["tag_name"]
-                    .as_str()
-                    .ok_or("Missing release version")?;
-                let parsed =
-                    version(tag.trim_start_matches('v')).ok_or("Invalid release version")?;
-                Ok((
-                    tag.to_owned(),
-                    parsed > version(env!("CARGO_PKG_VERSION")).unwrap(),
-                ))
-            });
+        let result = crate::server::Api::public_get(RELEASE_API)
+            .and_then(|bytes| release_status(&bytes, env!("CARGO_PKG_VERSION")));
         let (message, flags) = match result {
             Ok((tag, true)) => (
                 format!("Luma {tag} is available. Open the official release page?"),
@@ -44,13 +37,46 @@ pub fn check_public() {
             let _ = windows::Win32::UI::Shell::ShellExecuteW(
                 None,
                 windows::core::w!("open"),
-                windows::core::w!("https://github.com/Eggbert76/Luma/releases/latest"),
+                PCWSTR(crate::w(RELEASE_PAGE).as_ptr()),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
             );
         }
+        CHECKING.store(false, Ordering::Release);
     });
+}
+fn release_status(bytes: &[u8], installed: &str) -> Result<(String, bool), String> {
+    let release: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "Invalid release response")?;
+    let tag = release["tag_name"]
+        .as_str()
+        .ok_or("Missing release version")?;
+    let parsed = version(tag.strip_prefix('v').unwrap_or(tag)).ok_or("Invalid release version")?;
+    let current = version(installed).ok_or("Invalid installed version")?;
+    Ok((tag.to_owned(), parsed > current))
+}
+#[test]
+fn public_release_status() {
+    for (tag, newer) in [
+        ("v2.2.1", true),
+        ("v2.2.0", false),
+        ("v2.1.99", false),
+        ("v2.10.0", true),
+    ] {
+        let bytes = serde_json::to_vec(&serde_json::json!({"tag_name":tag})).unwrap();
+        assert_eq!(
+            release_status(&bytes, "2.2.0").unwrap(),
+            (tag.to_string(), newer)
+        );
+    }
+    for bad in ["{}", "not json", r#"{"tag_name":"v2.3.0-beta"}"#] {
+        assert!(release_status(bad.as_bytes(), "2.2.0").is_err());
+    }
+    assert_eq!(
+        RELEASE_API,
+        "/repos/Eggbert76/Luma-Jellyfin/releases/latest"
+    );
 }
 fn version(s: &str) -> Option<[u32; 3]> {
     let p: Vec<_> = s

@@ -1,16 +1,16 @@
-; Luma 2.1.1 - traditional, machine-wide Windows setup.
+; Luma 2.2.1 - traditional, machine-wide Windows setup.
 ; Runtime files are downloaded from their publishers during setup and never
 ; bundled/rehosted by Luma. Their digests match runtime.ps1.
-#define AppVersion "2.1.1"
+#define AppVersion "2.2.1"
 
 [Setup]
 AppId={{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}
 AppName=Luma
 AppVersion={#AppVersion}
 AppPublisher=Luma
-AppPublisherURL=https://github.com/Eggbert76/Luma
-AppSupportURL=https://github.com/Eggbert76/Luma/issues
-AppUpdatesURL=https://github.com/Eggbert76/Luma/releases/latest
+AppPublisherURL=https://github.com/Eggbert76/Luma-Jellyfin
+AppSupportURL=https://github.com/Eggbert76/Luma-Jellyfin/issues
+AppUpdatesURL=https://github.com/Eggbert76/Luma-Jellyfin/releases/latest
 DefaultDirName={autopf}\Luma
 DefaultGroupName=Luma
 PrivilegesRequired=admin
