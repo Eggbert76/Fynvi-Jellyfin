@@ -179,8 +179,10 @@ impl Api {
     }
     pub fn auth(&self) -> String {
         format!(
-            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="2.3.0", Token="{}""#,
-            self.device, self.token
+            r#"MediaBrowser Client="Luma", Device="Windows", DeviceId="{}", Version="{}", Token="{}""#,
+            self.device,
+            env!("CARGO_PKG_VERSION"),
+            self.token
         )
     }
     pub fn raw(&self, path: &str, body: Option<Value>) -> Res<Vec<u8>> {

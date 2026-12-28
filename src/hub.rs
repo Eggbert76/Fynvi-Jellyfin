@@ -486,6 +486,7 @@ impl Ui {
                     "Search or request in Seerr".into(),
                     "Seerr requests".into(),
                     "Server activity / dashboard   F7".into(),
+                    "Refresh library   F5".into(),
                 ],
             ) {
                 1 => {
@@ -515,7 +516,12 @@ impl Ui {
                     }
                 }
                 5 => self.action(Act::ServerActivity),
+                6 => self.action(Act::Reload),
                 n @ (3 | 4) => {
+                    if self.deck.is_some() {
+                        self.hub.fx.toast("Close the mini-player first.");
+                        return;
+                    }
                     let query = read(self.edits[3]);
                     let path = if n == 4 {
                         "/requests".into()

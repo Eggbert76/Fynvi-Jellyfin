@@ -94,7 +94,7 @@ pub struct Console {
     sid: i64,
     cursor: usize,
     offset: usize,
-    overlay: HWND,
+    pub(super) overlay: HWND,
     pub(super) glass: HWND,
     layered: bool,
     bar: Option<window::Surface>,
@@ -167,7 +167,10 @@ fn layout(a: i32) -> Layout {
     } else {
         (a / 2).min(a - 232 - (a / 9).clamp(88, 165) - 52 - 145)
     };
-    let mut buttons = vec![([12, 36, 44, 44], 81), ([center - 25, 33, 50, 50], 32)];
+    let mut buttons = vec![([center - 25, 33, 50, 50], 32)];
+    if mini {
+        buttons.push(([12, 36, 44, 44], 81));
+    }
     if !mini {
         buttons.extend([
             ([center - 85, 36, 44, 44], 37),
@@ -420,7 +423,10 @@ impl Deck {
             self.slide(x);
             return;
         }
-        if self.segment().is_some() && x >= 62 && x < l.center - 90 && self.size.0 >= 880 {
+        if self.segment().is_some()
+            && inside([l.center - 215, 39, 122, 38], (x, y))
+            && self.size.0 >= 880
+        {
             self.key(83);
             return;
         }
@@ -635,6 +641,7 @@ impl Deck {
         }
         self.pause
             .draw(h, a, video_height, self.duration.saturating_sub(self.pos));
+        self.draw_header(h, a);
         if !floating || rise == 0 {
             if !self.console.glass.is_null()
                 && GetWindowLongW(self.console.glass, GWL_STYLE) as u32 & WS_VISIBLE != 0
@@ -737,7 +744,7 @@ impl Deck {
         if !mini {
             let available = l.center - 157;
             let thumb = hovering && available >= 270 && self.thumbnail(mem, time, 66);
-            let start = if thumb { 180 } else { 68 };
+            let start = if thumb { 180 } else { 22 };
             let text = if self.closing {
                 "Saving progress…"
             } else if !self.ready {
@@ -745,7 +752,7 @@ impl Deck {
             } else if self.controls.info {
                 &self.controls.stats
             } else {
-                hint.unwrap_or(&self.name)
+                hint.unwrap_or("")
             };
             let mut end = l.center - 90;
             if let Some((kind, _)) = self.segment() {

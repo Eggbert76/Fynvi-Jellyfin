@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 - Flow
+
+- Immediate, time-based smooth scrolling with responsive direction changes, less work during scrolling, cached fonts and artwork scaling.
+- Responsive, shorter Home hero with softer gradients, labelled spotlight thumbnails, smaller preview indicators and consistent card radii.
+- Hero crossfades and artwork loading fades that respect reduced motion; Explore navigation and Refresh library (F5).
+- Fading top-left playback overlay with series, season, episode and title information, alongside Back.
+- In-app picture-in-picture preserves the playing video while browsing, with pause, return and close controls. The separate compact window remains available.
+
 ## 2.3.0 - Foundations
 
 - Responsive navigation and cancellation during slow server requests; outdated results can no longer replace the current page.

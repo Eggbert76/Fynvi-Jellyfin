@@ -1,5 +1,7 @@
 use super::*;
 use std::{cell::Cell, time::Instant};
+pub const CARD_CORNER: i32 = 24;
+pub const SMALL_CORNER: i32 = 16;
 pub const LOOKS: [(&str, u32, u32, u32, u32); 5] = [
     ("Obsidian", 0x050607, 0x1b1c20, 0xe1e4ed, 0x8992aa),
     ("Aurora", 0x070f14, 0x142630, 0x68ead1, 0xa786ff),

@@ -20,11 +20,11 @@ Luma brings a responsive, cinematic library and an integrated desktop player to 
 
 ## Experience Luma
 
-- Muted inline video previews, title metadata, recently added media and recommendations.
+- Muted inline video previews, title metadata, responsive spotlight, recently added media and recommendations.
 - Movies, series, search, favourites, local watchlist, Continue Watching and episode browsing.
 - Integrated libmpv playback with Direct Play, remux and transcoding negotiation, subtitle and audio selection, timeline previews where available, volume controls, next-episode countdown and estimated finish time.
-- Fullscreen with auto-hiding controls, compact always-on-top player, controller navigation and Windows taskbar controls.
-- Five themes, reduced motion, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
+- Fullscreen with auto-hiding controls, in-app picture-in-picture, compact always-on-top player, controller navigation and Windows taskbar controls.
+- Five themes, reduced motion, responsive smooth scrolling, GPU presentation where supported, optional Seerr integration and Discord Rich Presence.
 - Live server playback activity with playback method and progress, plus embedded Jellyfin administration for administrators.
 
 ![Luma playback controls](docs/play1440.png)

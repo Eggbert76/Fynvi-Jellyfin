@@ -1,4 +1,5 @@
 mod buttons;
+mod overlay;
 mod pause;
 pub(crate) use buttons::finishes;
 mod console;
@@ -33,6 +34,13 @@ pub struct Deck {
     skipping: bool,
     clock_refresh: std::time::Instant,
     pointer: (i32, i32),
+    pub docked: bool,
+    dock_rect: Box4,
+    header: overlay::Pane,
+    dock_controls: overlay::Pane,
+    header_alpha: u8,
+    series_title: String,
+    episode_title: String,
 }
 pub(crate) const BAR: i32 = 98;
 fn clock(t: i64) -> String {
@@ -101,6 +109,22 @@ impl Deck {
                 skipping: false,
                 clock_refresh: std::time::Instant::now(),
                 pointer: (-1, -1),
+                docked: false,
+                dock_rect: [0; 4],
+                header: Default::default(),
+                dock_controls: Default::default(),
+                header_alpha: 255,
+                series_title: if txt(v, "SeriesName").is_empty() {
+                    txt(v, "Name")
+                } else {
+                    txt(v, "SeriesName")
+                }
+                .to_owned(),
+                episode_title: if txt(v, "Type") == "Episode" {
+                    ui::title(v)
+                } else {
+                    String::new()
+                },
             },
             Port {
                 wid: host as usize,
@@ -209,7 +233,11 @@ impl Deck {
                 self.toggle();
                 return;
             }
-            27 | 81 | 8 => "stop",
+            27 | 8 => {
+                self.enter_dock();
+                return;
+            }
+            81 => "stop",
             32 => "cycle pause",
             37 => "seek -10",
             39 => "seek 10",
@@ -245,18 +273,38 @@ impl Deck {
             || self.console.drag != 0
             || old.1 >= self.size.1
             || p.1 >= self.size.1
+            || old.1 < 120
+            || p.1 < 120
     }
     pub unsafe fn motion(&mut self) -> bool {
         self.last = std::time::Instant::now();
+        let header_hidden = self.header_alpha < 255;
+        self.header_alpha = 255;
         if self.hidden {
             self.frame = self.last;
             self.hidden = false;
             SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
             return true;
         }
-        false
+        header_hidden
     }
     pub unsafe fn tick(&mut self) -> bool {
+        if self.docked {
+            return false;
+        }
+        let alpha = if self.controls.mini.is_some() {
+            0
+        } else if style::reduced() {
+            if self.last.elapsed().as_secs_f32() < 2.6 {
+                255
+            } else {
+                0
+            }
+        } else {
+            (255. * (1. - ((self.last.elapsed().as_secs_f32() - 2.4) / 0.25).clamp(0., 1.))) as u8
+        };
+        let header_changed = self.header_alpha != alpha;
+        self.header_alpha = alpha;
         if self
             .controls
             .last_click
@@ -267,10 +315,11 @@ impl Deck {
             return true;
         }
         let floating = self.full.is_some() || self.controls.mini.is_some();
-        let mut changed = self
-            .pause
-            .step(self.paused && self.ready && self.controls.mini.is_none());
-        if floating {
+        let mut changed = header_changed
+            | self
+                .pause
+                .step(self.paused && self.ready && self.controls.mini.is_none());
+        {
             // Native video children sometimes receive movement instead of the root.
             let parent = GetParent(self.host);
             let mut pt = POINT::default();
@@ -365,7 +414,12 @@ impl Deck {
         (BAR as f32 * t * t * (3. - 2. * t)).round() as i32
     }
     pub unsafe fn click(&mut self, x: i32, y: i32) {
+        let had_header = self.header_alpha > 0;
         self.motion();
+        if had_header && self.controls.mini.is_none() && inside([18, 16, 52, 58], (x, y)) {
+            self.enter_dock();
+            return;
+        }
         if self.release_pointer(x, y) {
             return;
         }

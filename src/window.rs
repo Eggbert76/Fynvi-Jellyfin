@@ -325,6 +325,7 @@ pub unsafe fn launch() {
         mouse: (-1, -1),
         hits: vec![],
         art: Default::default(),
+        art_fades: Default::default(),
         gen: 0,
         jobs: 0,
         sky: Image::dusk(),
@@ -368,7 +369,7 @@ pub unsafe fn launch() {
             desktop.update(h, ui);
             // Playback uses the native frame; browsing and text entry always
             // use Luma's custom chrome. Recover from stale window styles.
-            if ui.deck.is_none() && frame_needs_repair(h) {
+            if ui.deck.as_ref().is_none_or(|d| d.docked) && frame_needs_repair(h) {
                 frame_mode(h, true);
                 InvalidateRect(h, null(), 0);
             }
@@ -376,6 +377,7 @@ pub unsafe fn launch() {
         let u = &mut guard.ui;
         let mut draw = true;
         let mut banner = false;
+        let was_docked = u.deck.as_ref().is_some_and(|d| d.docked);
         if m.hwnd != h && u.web_home.is_some() && !(m.message == WM_KEYDOWN && m.wParam == 117) {
             drop(guard);
             TranslateMessage(&m);
@@ -439,13 +441,22 @@ pub unsafe fn launch() {
                     (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32),
                 );
             }
-            WM_RBUTTONUP if m.hwnd == h && u.deck.is_none() => {
+            WM_RBUTTONUP
+                if m.hwnd == h
+                    && u.deck.as_ref().is_none_or(|d| {
+                        d.docked
+                            && !d.dock_contains((
+                                m.lParam as i16 as i32,
+                                (m.lParam >> 16) as i16 as i32,
+                            ))
+                    }) =>
+            {
                 SetFocus(h);
                 u.popup_at((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32));
             }
             WM_KEYDOWN
                 if m.hwnd == h
-                    && u.deck.is_none()
+                    && u.deck.as_ref().is_none_or(|d| d.docked)
                     && (m.wParam == 93 || m.wParam == 121 && GetKeyState(16) < 0) =>
             {
                 u.popup_at(u.mouse);
@@ -484,51 +495,51 @@ pub unsafe fn launch() {
                 draw = u.poll();
                 if IsIconic(h) == 0
                     && !u.activity.open
-                    && u.deck.is_none()
+                    && u.deck.as_ref().is_none_or(|d| d.docked)
                     && u.hub.pending.is_none()
                     && u.hub.ctx.popup.is_none()
                 {
                     draw |= u.animate();
-                    let inline = u
-                        .hub
-                        .fx
-                        .hovered
-                        .clone()
-                        .filter(|(_, t, _)| t.elapsed().as_millis() > 550 && IsIconic(h) == 0);
-                    if let (Some((v, _, _)), Some(api)) = (inline, u.api.as_ref()) {
-                        let fx = &mut u.hub.fx;
-                        fx.inline.select(&v);
-                        if fx.inline.tick(api) {
-                            draw = true;
-                        }
-                    } else {
-                        if u.hub.fx.inline.selected() {
-                            u.hub.fx.inline.clear();
-                            draw = true;
-                        }
-                        if u.spotlight.is_some() && IsIconic(h) == 0 {
-                            if let Some((_, v, _, _)) = &u.spotlight {
-                                u.preview.select(v);
+                    if !u.scrolling() && u.deck.is_none() {
+                        let inline =
+                            u.hub.fx.hovered.clone().filter(|(_, t, _)| {
+                                t.elapsed().as_millis() > 550 && IsIconic(h) == 0
+                            });
+                        if let (Some((v, _, _)), Some(api)) = (inline, u.api.as_ref()) {
+                            let fx = &mut u.hub.fx;
+                            fx.inline.select(&v);
+                            if fx.inline.tick(api) {
+                                draw = true;
                             }
-                            if let Some(api) = &u.api {
-                                let had = u.preview.available;
-                                let paused = u.preview.paused;
-                                let update = u.preview.tick(api);
-                                if update && !u.scrolling() {
-                                    if draw
-                                        || !had
-                                        || u.hub.fx.transition.is_some()
-                                        || paused != u.preview.paused
-                                    {
-                                        draw = true
-                                    } else {
-                                        banner = true;
+                        } else {
+                            if u.hub.fx.inline.selected() {
+                                u.hub.fx.inline.clear();
+                                draw = true;
+                            }
+                            if u.spotlight.is_some() && IsIconic(h) == 0 {
+                                if let Some((_, v, _, _)) = &u.spotlight {
+                                    u.preview.select(v);
+                                }
+                                if let Some(api) = &u.api {
+                                    let had = u.preview.available;
+                                    let paused = u.preview.paused;
+                                    let update = u.preview.tick(api);
+                                    if update && !u.scrolling() {
+                                        if draw
+                                            || !had
+                                            || u.hub.fx.transition.is_some()
+                                            || paused != u.preview.paused
+                                        {
+                                            draw = true
+                                        } else {
+                                            banner = true;
+                                        }
                                     }
                                 }
+                            } else if !u.preview.paused && u.preview.selected() {
+                                draw |= u.preview.available;
+                                u.preview.clear();
                             }
-                        } else if !u.preview.paused && u.preview.selected() {
-                            draw |= u.preview.available;
-                            u.preview.clear();
                         }
                     }
                 }
@@ -536,10 +547,10 @@ pub unsafe fn launch() {
                     draw |= d.tick();
                 }
             }
-            WM_MOUSEWHEEL if u.deck.is_some() => {
+            WM_MOUSEWHEEL if u.deck.as_ref().is_some_and(|d| !d.docked) => {
                 u.deck.as_mut().unwrap().wheel((m.wParam >> 16) as i16)
             }
-            WM_LBUTTONDOWN if u.deck.is_some() && m.hwnd == h => {
+            WM_LBUTTONDOWN if u.deck.as_ref().is_some_and(|d| !d.docked) && m.hwnd == h => {
                 u.deck
                     .as_mut()
                     .unwrap()
@@ -550,12 +561,26 @@ pub unsafe fn launch() {
                     d.key(m.wParam)
                 }
             }
-            WM_KEYDOWN if u.deck.is_some() => {
+            WM_KEYDOWN
+                if u.deck.as_ref().is_some_and(|d| d.docked)
+                    && GetFocus() == h
+                    && matches!(m.wParam, 80 | 81) =>
+            {
+                let d = u.deck.as_mut().unwrap();
+                if m.wParam == 80 {
+                    d.leave_dock();
+                } else {
+                    d.key(81);
+                }
+            }
+            WM_KEYDOWN if u.deck.as_ref().is_some_and(|d| !d.docked) => {
                 if m.lParam & (1 << 30) == 0 || matches!(m.wParam, 37..=40) {
                     u.deck.as_mut().unwrap().key(m.wParam)
                 }
             }
-            WM_MOUSEMOVE | WM_LBUTTONUP if u.deck.is_some() && m.hwnd == h => {
+            WM_MOUSEMOVE | WM_LBUTTONUP
+                if u.deck.as_ref().is_some_and(|d| !d.docked) && m.hwnd == h =>
+            {
                 let d = u.deck.as_mut().unwrap();
                 if m.message == WM_MOUSEMOVE {
                     let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
@@ -573,6 +598,26 @@ pub unsafe fn launch() {
                 d.closing = true;
                 d.key(81);
             }
+            WM_LBUTTONUP
+                if m.hwnd == h
+                    && u.deck.as_ref().is_some_and(|d| {
+                        d.dock_contains((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32))
+                    }) =>
+            {
+                u.deck
+                    .as_mut()
+                    .unwrap()
+                    .dock_click(m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+            }
+            WM_MOUSEMOVE
+                if m.hwnd == h
+                    && u.deck.as_ref().is_some_and(|d| {
+                        d.dock_contains((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32))
+                    }) =>
+            {
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                draw = false;
+            }
             WM_MOUSEMOVE | WM_LBUTTONUP if m.hwnd == h => {
                 let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
                 let hit = |p| {
@@ -586,7 +631,7 @@ pub unsafe fn launch() {
                 };
                 let idx = hit(pt);
                 u.hub.last_move = std::time::Instant::now();
-                draw = std::mem::take(&mut u.hub.hidden) || idx != hit(u.mouse);
+                draw = (std::mem::take(&mut u.hub.hidden) || idx != hit(u.mouse)) && !u.scrolling();
                 if draw {
                     u.hover = 0.;
                 }
@@ -628,8 +673,7 @@ pub unsafe fn launch() {
                 _ => draw = false,
             },
             WM_MOUSEWHEEL if u.detail.is_none() && !u.settings => {
-                u.scroll_by(-((m.wParam >> 16) as i16 as i32) * 3 / 2);
-                draw = false;
+                draw = u.scroll_by(-((m.wParam >> 16) as i16 as i32) * 3 / 2);
             }
             WM_KEYDOWN
                 if m.wParam == 70
@@ -680,8 +724,7 @@ pub unsafe fn launch() {
             WM_KEYDOWN if m.wParam == 27 => u.action(Act::Back),
             WM_KEYDOWN if m.wParam == 116 => u.action(Act::Reload),
             WM_KEYDOWN if matches!(m.wParam, 33 | 34) => {
-                u.scroll_by(if m.wParam == 33 { -460 } else { 460 });
-                draw = false;
+                draw = u.scroll_by(if m.wParam == 33 { -460 } else { 460 });
             }
             _ => {
                 drop(guard);
@@ -690,17 +733,36 @@ pub unsafe fn launch() {
                 continue;
             }
         }
+        if !was_docked && u.deck.as_ref().is_some_and(|d| d.docked) {
+            u.busy = false;
+            u.detail = None;
+            u.hub.history.clear();
+            u.status.clear();
+            u.preview.clear();
+            u.hub.fx.inline.clear();
+            u.hero_cache = None;
+            draw = true;
+        }
+        if was_docked && u.deck.as_ref().is_some_and(|d| !d.docked) {
+            for edit in u.edits {
+                ShowWindow(edit, SW_HIDE);
+            }
+            draw = true;
+        }
         if IsWindow(h) != 0 {
             // Keep animations and playback responsive, but reduce idle wakeups.
             let ui = &guard.ui;
             let fast = ui.deck.is_some()
                 || ui.scrolling()
+                || !ui.art_fades.is_empty()
                 || ui.hub.fx.startup.is_some()
                 || ui.hub.fx.transition.is_some()
                 || (ui.preview.selected() && !ui.preview.paused)
                 || ui.hub.fx.inline.selected();
             let desired = if IsIconic(h) != 0 {
                 100
+            } else if ui.scrolling() {
+                16
             } else if fast {
                 10
             } else if ui.busy {
@@ -841,6 +903,7 @@ impl View {
             || self.desktop.failed
             || RESIZING.get()
             || self.ui.web_home.is_some()
+            || self.ui.deck.is_some()
             || self.ui.api.is_none()
             || self.ui.edits.iter().any(|e| IsWindowVisible(*e) != 0)
         {
@@ -896,7 +959,7 @@ impl View {
         if let Some(web) = u.web_home.as_mut() {
             web.tick([0, 46, w, height - 46]);
         }
-        if let Some(deck) = &mut u.deck {
+        if let Some(deck) = u.deck.as_mut().filter(|d| !d.docked) {
             buf.rendered = (0, 0);
             deck.draw(h, w, height);
             return;
@@ -926,6 +989,9 @@ impl View {
         }
         if !self.gpu(h) {
             BitBlt(dc, 0, 0, w, height, self.buffer.dc, 0, 0, SRCCOPY);
+        }
+        if let Some(deck) = self.ui.deck.as_mut().filter(|d| d.docked) {
+            deck.draw_docked(h, w, height);
         }
     }
 }

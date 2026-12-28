@@ -1,7 +1,7 @@
-; Luma 2.3.0 - traditional, machine-wide Windows setup.
+; Luma 2.4.0 - traditional, machine-wide Windows setup.
 ; Runtime files are downloaded from their publishers during setup and never
 ; bundled/rehosted by Luma. Their digests match runtime.ps1.
-#define AppVersion "2.3.0"
+#define AppVersion "2.4.0"
 
 [Setup]
 AppId={{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}

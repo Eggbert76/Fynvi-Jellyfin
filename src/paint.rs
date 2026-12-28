@@ -40,6 +40,28 @@ pub unsafe fn font(size: i32, bold: bool) -> HFONT {
         .as_ptr(),
     )
 }
+struct FontCache(std::collections::HashMap<(i32, bool), HFONT>);
+impl Drop for FontCache {
+    fn drop(&mut self) {
+        unsafe {
+            for f in self.0.values() {
+                DeleteObject(*f);
+            }
+        }
+    }
+}
+thread_local! { static LABEL_FONTS: std::cell::RefCell<FontCache> = std::cell::RefCell::new(FontCache(Default::default())); }
+unsafe fn label_font(size: i32, bold: bool) -> HFONT {
+    LABEL_FONTS.with(|cache| {
+        let mut c = cache.borrow_mut();
+        if c.0.len() >= 96 && !c.0.contains_key(&(size, bold)) {
+            for (_, f) in c.0.drain() {
+                DeleteObject(f);
+            }
+        }
+        *c.0.entry((size, bold)).or_insert_with(|| font(size, bold))
+    })
+}
 pub struct Brush(pub HDC);
 impl Brush {
     pub unsafe fn panel(&self, [x, y, a, b]: Box4, c: u32, r: i32) {
@@ -60,7 +82,7 @@ impl Brush {
         bold: bool,
         center: bool,
     ) {
-        let f = font(size, bold);
+        let f = label_font(size, bold);
         let prev = SelectObject(self.0, f);
         SetTextColor(self.0, rgb(c));
         SetBkMode(self.0, 1);
@@ -124,7 +146,6 @@ impl Brush {
             }
         }
         SelectObject(self.0, prev);
-        DeleteObject(f);
     }
     pub unsafe fn logo(&self, x: i32, y: i32) {
         for (i, col) in [
@@ -235,7 +256,10 @@ impl Image {
     pub unsafe fn show(&self, dc: HDC, r: Box4) {
         self.show_card(dc, r, false)
     }
-    pub unsafe fn show_card(&self, dc: HDC, [x, y, a, b]: Box4, resume: bool) {
+    pub unsafe fn show_card(&self, dc: HDC, r: Box4, resume: bool) {
+        self.show_card_alpha(dc, r, resume, 255);
+    }
+    pub unsafe fn show_card_alpha(&self, dc: HDC, [x, y, a, b]: Box4, resume: bool, alpha: u8) {
         if let Some(logo) = &self.4 {
             let mut g = null_mut();
             let aw = a.min(self.1 * b / self.2).max(1);
@@ -252,7 +276,14 @@ impl Image {
             // Preserve the high-quality cache and avoid allocating an image for every drag step.
             let saved = SaveDC(dc);
             let prev = SelectObject(d, self.0);
-            let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 20, 20);
+            let clip = CreateRoundRectRgn(
+                x,
+                y,
+                x + a + 1,
+                y + b + 1,
+                style::CARD_CORNER,
+                style::CARD_CORNER,
+            );
             ExtSelectClipRgn(dc, clip, RGN_AND);
             let sw = self.1.min(self.2 * a / b);
             let sh = self.2.min(self.1 * b / a);
@@ -277,7 +308,9 @@ impl Image {
             return;
         }
         let (mut cache, w, h, shaded) = self.3.get();
-        if cache.is_null() || w != a || h != b || shaded != resume {
+        let near =
+            !cache.is_null() && (w - a).abs() <= 12 && (h - b).abs() <= 12 && shaded == resume;
+        if cache.is_null() || (!near && (w != a || h != b || shaded != resume)) {
             if !cache.is_null() {
                 DeleteObject(cache);
             }
@@ -318,9 +351,38 @@ impl Image {
         }
         let prev = SelectObject(d, cache);
         let state = SaveDC(dc);
-        let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 20, 20);
+        let clip = CreateRoundRectRgn(
+            x,
+            y,
+            x + a + 1,
+            y + b + 1,
+            style::CARD_CORNER,
+            style::CARD_CORNER,
+        );
         ExtSelectClipRgn(dc, clip, RGN_AND);
-        BitBlt(dc, x, y, a, b, d, 0, 0, SRCCOPY);
+        let (_, cw, ch, _) = self.3.get();
+        if alpha == 255 && cw == a && ch == b {
+            BitBlt(dc, x, y, a, b, d, 0, 0, SRCCOPY);
+        } else {
+            AlphaBlend(
+                dc,
+                x,
+                y,
+                a,
+                b,
+                d,
+                0,
+                0,
+                cw,
+                ch,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: alpha,
+                    AlphaFormat: 0,
+                },
+            );
+        }
         RestoreDC(dc, state);
         DeleteObject(clip);
         SelectObject(d, prev);
@@ -607,26 +669,5 @@ impl Image {
         StretchBlt(dc, x, y, w, h, mem, sx, sy, sw, sh, SRCCOPY);
         SelectObject(mem, old);
         DeleteDC(mem);
-    }
-}
-impl Brush {
-    pub unsafe fn frost(&self, width: i32) {
-        let mem = CreateCompatibleDC(self.0);
-        let a = (width / 18).max(1);
-        let bmp = CreateCompatibleBitmap(self.0, a, 5);
-        let old = SelectObject(mem, bmp);
-        SetStretchBltMode(mem, HALFTONE);
-        SetBrushOrgEx(mem, 0, 0, null_mut());
-        StretchBlt(mem, 0, 0, a, 5, self.0, 0, 0, width, 78, SRCCOPY);
-        let state = SaveDC(self.0);
-        SetStretchBltMode(self.0, HALFTONE);
-        SetBrushOrgEx(self.0, 0, 0, null_mut());
-        StretchBlt(self.0, 0, 0, width, 78, mem, 0, 0, a, 5, SRCCOPY);
-        RestoreDC(self.0, state);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        self.wash([0, 0, width, 78], 0xe0090c12, 0xb8090c12, true);
-        self.wash([0, 77, width, 1], 0x28ffffff, 0x08ffffff, false);
     }
 }

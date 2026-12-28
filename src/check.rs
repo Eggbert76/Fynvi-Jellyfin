@@ -179,7 +179,20 @@ fn mock(embedded: bool, fallback: bool) {
                         frames += 1;
                         saw_pause |= paused;
                         if pos >= 20_000_000 && !stopped {
-                            d.click(44, 585);
+                            d.motion();
+                            d.draw(h, 990, 620);
+                            let host = d.host;
+                            d.click(40, 36);
+                            assert!(d.docked);
+                            d.draw_docked(h, 990, 620);
+                            assert_eq!(d.host, host);
+                            assert_eq!(GetParent(d.host), h);
+                            d.dock_click(800, 590);
+                            assert!(!d.docked);
+                            assert_eq!(d.host, host);
+                            d.enter_dock();
+                            d.draw_docked(h, 990, 620);
+                            d.dock_click(950, 590);
                             stopped = true;
                         }
                         if frames == 2 {
@@ -384,12 +397,15 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         assert!(cards[0].0[0] + cards[0].0[2] < cards[1].0[0]);
         let (rect, ..) = u.spotlight.as_ref().unwrap();
         assert_eq!((rect[0], rect[1], rect[2]), (0, 0, width));
-        assert!(rect[3] > height * 2 / 3 && cards[0].0[1] >= rect[3]);
+        assert!(rect[3] >= height / 2 && rect[3] <= height * 2 / 3 && cards[0].0[1] >= rect[3]);
+        if height >= 800 {
+            assert!(cards[0].0[1] + cards[0].0[3] <= height);
+        }
         assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Explore)));
         let strip: Vec<_> = u
             .hits
             .iter()
-            .filter(|(r, a)| matches!(a, Act::Spotlight(_)) && r[1] > height / 2)
+            .filter(|(r, a)| matches!(a, Act::Spotlight(_)) && r[1] > rect[3] / 2)
             .collect();
         assert_eq!(strip.len(), 7);
         assert!(strip.windows(2).all(|p| p[0].0[0] + p[0].0[2] < p[1].0[0]));

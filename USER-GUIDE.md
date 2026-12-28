@@ -1,13 +1,17 @@
-# Luma 2.3.0 - User guide
+# Luma 2.4.0 - User guide
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Luma-2.3.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Luma. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Luma.exe and are removed with Luma. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Luma is closed. The installer is unsigned.
+Run Luma-2.4.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Luma. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Luma.exe and are removed with Luma. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Luma is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
 Luma saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Luma\session.bin. Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Luma and remove this file. No password is saved to disk by Luma.
 
+
+## Version 2.4.0
+
+Scroll responds immediately to wheel input, then settles smoothly. Reverse the wheel to change direction without waiting for the old movement. Reduced motion or disabling smooth scrolling makes scroll changes immediate. The shorter Home hero exposes Continue Watching earlier; hover or focus a spotlight thumbnail to see its title. Refresh library is in Explore (F5 still works). During playback, move the pointer to reveal the top-left title, season and episode with Back. Back returns to the library while the video continues in the dock at the bottom right. Select Return to video or the video itself to restore full-size playback, or X to stop. The separate always-on-top compact window remains available with P in full-size playback.
 
 ## Version 2.3.0
 
@@ -51,7 +55,7 @@ Build the Windows x64 installer by running cargo build --release --locked and th
 
 ## Home
 
-On Home, a silent background video loads behind the title. A local trailer or theme video takes priority unless Jellyfin reports zero local trailers. Otherwise the preview starts 3% into a film or an available regular episode. This can use the full Direct Play bitrate. Previews never report watch progress. The filmstrip shows the selected title and its 30-second progress. Click another thumbnail or use Left and Right. While scrolling the last composed frame moves with the page. The current frame returns when scrolling settles. With autoplay enabled, rotation advances after about 30 seconds of display when idle. Stop the preview to hold a title. If no video is available the title remains on a dark background. The navigation becomes frosted as the page moves.
+On Home, a silent background video loads behind the title. A local trailer or theme video takes priority unless Jellyfin reports zero local trailers. Otherwise the preview starts 3% into a film or an available regular episode. This can use the full Direct Play bitrate. Previews never report watch progress. The filmstrip shows the selected title and its 30-second progress. Click another thumbnail or use Left and Right. While scrolling the last composed frame moves with the page. The current frame returns when scrolling settles. With autoplay enabled, rotation advances after about 30 seconds of display when idle. Stop the preview to hold a title. If no video is available the title remains on a dark background. The navigation uses a consistent dark theme surface while scrolling.
 
 Choose Explore to pick a random unwatched film, open your local watchlist or use Seerr. The small screen layout may show a globe icon. Ctrl+F focuses search. Enter searches Jellyfin. F5 refreshes and Escape goes back. Use Page Up and Page Down or the wheel to scroll. Click a Continue Watching play button to resume immediately. Other cards open details.
 

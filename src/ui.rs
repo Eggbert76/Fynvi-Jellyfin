@@ -67,6 +67,7 @@ pub struct HeroCache {
     surface: window::Surface,
     key: (String, i32, i32, i32, i32, bool),
     hits: Vec<(Box4, Act)>,
+    previous: Option<(window::Surface, std::time::Instant)>,
 }
 pub struct Ui {
     pub activity: activity::Activity,
@@ -100,6 +101,7 @@ pub struct Ui {
     pub mouse: (i32, i32),
     pub hits: Vec<(Box4, Act)>,
     pub art: HashMap<String, Option<Image>>,
+    pub art_fades: HashMap<String, std::time::Instant>,
     pub gen: u64,
     pub jobs: usize,
     pub sky: Image,
@@ -127,6 +129,28 @@ pub(crate) fn title(v: &Value) -> String {
     } else {
         txt(v, "Name").into()
     }
+}
+fn scroll_step(current: i32, target: i32, dt: f32, smooth: bool) -> i32 {
+    let delta = target - current;
+    if !smooth || delta.abs() <= 3 {
+        return target;
+    }
+    let fraction = 1.0 - (-dt.clamp(0.001, 0.15) / 0.036).exp();
+    current
+        + delta.signum() * ((delta.abs() as f32 * fraction).round() as i32).clamp(1, delta.abs())
+}
+#[test]
+fn scroll_response() {
+    let start = scroll_step(0, 180, 0.016, true);
+    assert!((50..100).contains(&start));
+    let mut pos = start;
+    for _ in 0..10 {
+        pos = scroll_step(pos, 180, 0.016, true);
+    }
+    assert_eq!(pos, 180);
+    assert!(scroll_step(100, 0, 0.016, true) < 100);
+    assert_eq!(scroll_step(0, 180, 0.016, false), 180);
+    assert!(scroll_step(0, 180, 0.100, true) > 160);
 }
 fn pos(v: &Value) -> i64 {
     num(&v["UserData"], "PlaybackPositionTicks").max(0)
@@ -171,6 +195,7 @@ impl Ui {
         self.hero_cache = None;
         self.settings = false;
         self.art.clear();
+        self.art_fades.clear();
         self.sections.clear();
         self.reels.clear();
         self.offsets.clear();
@@ -321,7 +346,18 @@ impl Ui {
     pub unsafe fn action(&mut self, act: Act) {
         self.key_focus = None;
         self.hub.ctx.popup = None;
-        self.hero_cache = None;
+        if !matches!(act, Act::Spotlight(_)) {
+            self.hero_cache = None;
+        }
+        if self.deck.as_ref().is_some_and(|d| d.docked)
+            && matches!(
+                act,
+                Act::Play(_) | Act::Now(_) | Act::WebHome | Act::Dashboard | Act::Logout
+            )
+        {
+            self.hub.fx.toast("Close the mini-player first.");
+            return;
+        }
         if self.activity.open {
             match act {
                 Act::Back | Act::ServerActivity | Act::WebHome if self.web_home.is_some() => {
@@ -383,7 +419,7 @@ impl Ui {
             return;
         }
         if self.busy {
-            if self.deck.is_some() {
+            if self.deck.as_ref().is_some_and(|d| !d.docked) {
                 return;
             }
             match act {
@@ -709,7 +745,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             match msg {
                 Msg::Activity(serial, result) => self.activity.result(serial, result),
                 Msg::More(serial, data) => {
-                    if serial == self.hub.serial && self.detail.is_some() && self.deck.is_none() {
+                    if serial == self.hub.serial
+                        && self.detail.is_some()
+                        && self.deck.as_ref().is_none_or(|d| d.docked)
+                    {
                         self.detail = Some(data["item"].clone());
                         self.hub.data = data;
                     }
@@ -767,7 +806,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     if g == self.gen {
                         self.jobs = self.jobs.saturating_sub(1);
                         let logo = key.contains("/Images/Logo?");
-                        self.art.insert(key, Image::decode(bytes, logo));
+                        let image = Image::decode(bytes, logo);
+                        if !logo && image.is_some() && !self.scrolling() && !style::reduced() {
+                            self.art_fades
+                                .insert(key.clone(), std::time::Instant::now());
+                        }
+                        self.art.insert(key, image);
+                        if self.scrolling() {
+                            break;
+                        }
                     }
                 }
                 Msg::Connection(g, result) => {
@@ -894,7 +941,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Msg::Done(result) => {
                     if let Some(d) = self.deck.take() {
                         let closing = d.closing;
+                        let was_docked = d.docked;
                         if !closing
+                            && !was_docked
                             && d.controls.ended
                             && result.is_ok()
                             && !self.hub.ctx.queue.is_empty()
@@ -905,7 +954,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             ));
                         } else {
                             self.hub.ctx.queue.clear();
-                            if d.controls.ended && self.hub.enabled("next") && result.is_ok() {
+                            if !was_docked
+                                && d.controls.ended
+                                && self.hub.enabled("next")
+                                && result.is_ok()
+                            {
                                 if let Some(next) = d.controls.next.clone() {
                                     self.hub.pending = Some((next, std::time::Instant::now()));
                                 }
@@ -949,7 +1002,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 (false, true) => 0x323b53,
                 _ => PANEL,
             },
-            14,
+            style::SMALL_CORNER,
         );
         d.label(r, label, 17, if primary { BG } else { FG }, true, true);
         self.hits.push((r, a))
@@ -962,7 +1015,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         wide: bool,
         resume: bool,
     ) {
-        d.panel(r, PANEL, 18);
+        d.panel(r, PANEL, style::CARD_CORNER);
         d.label(
             [r[0] + 10, r[1] + r[3] / 2 - 16, r[2] - 20, 32],
             txt(v, "Name"),
@@ -988,7 +1041,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     unsafe fn card_image(&mut self, d: &Brush, r: Box4, key: String, resume: bool) {
         if let Some(img) = self.art.get(&key) {
             if let Some(img) = img {
-                img.show_card(d.0, r, resume)
+                let alpha = self.art_fades.get(&key).map_or(255, |t| {
+                    (255. * (t.elapsed().as_secs_f32() / 0.16).clamp(0., 1.)) as u8
+                });
+                img.show_card_alpha(d.0, r, resume, alpha);
             }
             return;
         }
@@ -1270,7 +1326,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             d.label(
                 [x, y + 368, sw, 32],
-                &format!("Luma 2.3.0     /     {}", self.api.as_ref().unwrap().base),
+                &format!(
+                    "Luma {}     /     {}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.api.as_ref().unwrap().base
+                ),
                 16,
                 DIM,
                 false,
@@ -1359,12 +1419,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     .collect();
                 if count > 0 {
                     let index = self.feature.rem_euclid(count);
-                    let h = (height * if height <= 930 { 69 } else { 74 } / 100).clamp(420, 1250);
+                    let h = (height * if height <= 930 { 59 } else { 62 } / 100).clamp(355, 1060);
                     yy = -self.scroll;
                     if yy + h > 77 {
                         let v = features[index as usize];
                         let r = [0, yy, width, h];
-                        if self.prefs[4] && (yy == 0 || self.preview.selected()) {
+                        if self.prefs[4]
+                            && self.deck.is_none()
+                            && (yy == 0 || self.preview.selected())
+                        {
                             self.spotlight = Some((r, v.clone(), index, count));
                             self.preview.select(v);
                         }
@@ -1491,7 +1554,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                     let episode = txt(v, "Type") == "Episode";
                     if wide && !episode && v["BackdropImageTags"][0].is_string() {
-                        d.panel([x, y, cw, ch], PANEL, 20);
+                        d.panel([x, y, cw, ch], PANEL, style::CARD_CORNER);
                         self.card_image(
                             d,
                             [x, y, cw, ch],
@@ -1751,7 +1814,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
         };
         if self.scroll > 0 && !self.settings && self.detail.is_none() {
-            d.frost(width);
+            d.panel([0, 0, width, 78], style::palette().1, 0);
             d.wash(
                 [0, 0, width, 78],
                 ((self.scroll.min(230) as u32 / 3) << 24) | style::palette().1,
@@ -1854,7 +1917,18 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             let nav_end = left + navwidth + 20;
             let room = sx - nav_end;
             if room >= 108 {
-                self.button(d, [sx - 115, 18, 103, 42], "Explore", Act::Explore, false)
+                {
+                    let r = [sx - 115, 18, 103, 42];
+                    d.label(
+                        r,
+                        "Explore",
+                        17,
+                        if inside(r, self.mouse) { accent() } else { DIM },
+                        true,
+                        true,
+                    );
+                    self.hits.push((r, Act::Explore));
+                }
             } else {
                 self.icon_button(d, [sx - 48, 19, 40, 40], 0xe774, Act::Explore)
             }
@@ -1888,7 +1962,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     unsafe fn cinema(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, index: i32, count: i32) {
         let full = [x, y, a, b];
         d.panel(full, BG, 0);
-        if self.prefs[4] {
+        if self.prefs[4] && self.deck.is_none() {
             if self.preview.selected() {
                 self.preview.paint_home(d.0, full);
             }
@@ -1902,7 +1976,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 ),
             );
         }
-        if !self.prefs[4] {
+        if !self.prefs[4] || self.deck.is_some() {
             cinema_fade(d, full, (b / 3).max(170), 0x172436);
         }
         let pad = margin(a);
@@ -1919,7 +1993,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let btn = (b / 13).clamp(44, 66);
         let base = y + b - (b / 6).clamp(54, 186) - btn;
         let top = y + (b * 19 / 100).max(92);
-        let logo_h = ((base - top) * 42 / 100).clamp(58, 252);
+        let logo_h = ((base - top) * if b < 430 { 34 } else { 42 } / 100).clamp(45, 252);
         if self.hub.fx.last_id != txt(v, "Id") {
             self.hub.fx.last_id = txt(v, "Id").into();
             if !style::reduced() {
@@ -2098,48 +2172,98 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         {
             let show = self.prefs[0] || self.preview.failed;
             let w = if !show {
-                44
+                36
             } else if self.preview.failed || !self.preview.available {
-                206
+                184
             } else {
-                168
+                150
             };
-            let r = [a - pad - w, y + 86, w, 40];
+            let r = [a - pad - w, y + 86, w, 32];
             let hot = inside(r, self.mouse);
-            d.panel(r, if hot { 0x273544 } else { 0x101620 }, 40);
+            let fade = if !self.preview.paused
+                && !self.preview.failed
+                && !style::reduced()
+                && !self.scrolling()
+            {
+                ((self.hub.last_move.elapsed().as_secs_f32() - 2.65) / 0.35).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let background = if fade > 0. {
+                let mut s = window::Surface::new(d.0);
+                if s.reserve(d.0, r[2], r[3]) {
+                    BitBlt(s.dc, 0, 0, r[2], r[3], d.0, r[0], r[1], SRCCOPY);
+                    Some(s)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let clip = CreateRoundRectRgn(r[0], r[1], r[0] + r[2] + 1, r[1] + r[3] + 1, 32, 32);
+            let saved = SaveDC(d.0);
+            ExtSelectClipRgn(d.0, clip, RGN_AND);
+            d.wash(
+                r,
+                if hot { 0xe0273544 } else { 0x99101620 },
+                0xb0101620,
+                true,
+            );
+            RestoreDC(d.0, saved);
+            DeleteObject(clip);
             if show {
                 if !self.preview.paused {
                     for i in 0..3 {
                         let beat = (self.preview.elapsed() * 5.0 + i as f32 * 2.1).sin();
-                        let height = if self.prefs[3] {
-                            12 + (6. * beat) as i32
+                        let height = if self.prefs[3] && !style::reduced() {
+                            10 + (4. * beat) as i32
                         } else {
                             8 + i * 3
                         };
                         d.panel(
-                            [r[0] + 16 + i * 5, r[1] + 20 - height / 2, 3, height],
+                            [r[0] + 11 + i * 4, r[1] + 16 - height / 2, 2, height],
                             accent(),
                             3,
                         );
                     }
                 } else {
-                    d.glyph([r[0] + 8, r[1], 29, 40], 0xe8bd, 14, DIM);
+                    d.glyph([r[0] + 4, r[1], 26, 32], 0xe8bd, 13, DIM);
                 }
                 d.label(
-                    [r[0] + 34, r[1], w - 73, 40],
+                    [r[0] + 28, r[1], w - 58, 32],
                     self.preview.caption(),
-                    14,
+                    12,
                     FG,
                     true,
                     true,
                 );
             }
             d.glyph(
-                [r[0] + w - 42, r[1], 40, 40],
+                [r[0] + w - 34, r[1], 32, 32],
                 if self.preview.paused { 0xe72c } else { 0xe71a },
                 15,
                 if hot { accent() } else { FG },
             );
+            if let Some(s) = background {
+                AlphaBlend(
+                    d.0,
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    s.dc,
+                    0,
+                    0,
+                    r[2],
+                    r[3],
+                    BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: (fade * 255.) as u8,
+                        AlphaFormat: 0,
+                    },
+                );
+            }
             self.hits.push((r, Act::Trailer));
         }
         if count > 1 {
@@ -2161,14 +2285,18 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             let mut xx = x + a - pad - (tile + gap) * count + gap - extra;
             let row = base + (btn - th) / 2;
             let mut hint = None;
+            let mut selected = None;
             for i in 0..count {
                 let active = i == index;
                 let w = tile + if active { extra } else { 0 };
                 let r = [xx, row, w, th];
                 let hot = inside(r, self.mouse);
                 let (name, key) = self.reels[i as usize].clone();
-                if hot {
+                if hot || self.key_focus.is_some_and(|f| f[0] == r[0] && f[1] == r[1]) {
                     hint = Some(name.clone());
+                }
+                if active {
+                    selected = Some(name.clone());
                 }
                 if active || hot {
                     d.panel(
@@ -2177,7 +2305,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         23,
                     );
                 }
-                d.panel(r, 0x182131, 20);
+                d.panel(r, 0x182131, style::CARD_CORNER);
                 if !matches!(self.art.get(&key), Some(Some(_))) {
                     d.label([xx + 3, row, w - 6, th], &name, 13, FG, true, true);
                 }
@@ -2197,6 +2325,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
                 self.hits.push((r, Act::Spotlight(i)));
                 xx += w + gap;
+            }
+            if let Some(name) = selected {
+                d.label(
+                    [a * 55 / 100, row + th + 8, a * 45 / 100 - pad, 23],
+                    &name,
+                    15,
+                    FG,
+                    true,
+                    true,
+                );
             }
             if let Some(name) = hint {
                 let w = (name.chars().count() as i32 * 10 + 36).clamp(100, a * 38 / 100);
@@ -2227,10 +2365,24 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 surface: window::Surface::new(d.0),
                 key: Default::default(),
                 hits: Vec::new(),
+                previous: None,
             });
             if !cache.surface.reserve(d.0, span, h) {
                 self.cinema(d, [l, yy, span, h], v, index, count);
                 return;
+            }
+            if self.scrolling() || style::reduced() {
+                cache.previous = None;
+            } else if !cache.key.0.is_empty()
+                && cache.key.0 != key.0
+                && cache.key.1 == span
+                && cache.key.2 == h
+            {
+                let mut old = window::Surface::new(d.0);
+                if old.reserve(d.0, span, h) {
+                    BitBlt(old.dc, 0, 0, span, h, cache.surface.dc, 0, 0, SRCCOPY);
+                    cache.previous = Some((old, std::time::Instant::now()));
+                }
             }
             // Store the composed picture without fixed navigation. Keep hit targets in
             // picture coordinates so scrolling never leaves clickable controls behind.
@@ -2260,6 +2412,31 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 crop,
                 SRCCOPY,
             );
+            if let Some((old, stamp)) = &cache.previous {
+                let t = (stamp.elapsed().as_secs_f32() / 0.24).clamp(0., 1.);
+                if t < 1. {
+                    AlphaBlend(
+                        d.0,
+                        l,
+                        yy + crop,
+                        span,
+                        h - crop,
+                        old.dc,
+                        0,
+                        crop,
+                        span,
+                        h - crop,
+                        BLENDFUNCTION {
+                            BlendOp: AC_SRC_OVER as u8,
+                            BlendFlags: 0,
+                            SourceConstantAlpha: (255. * (1. - t).powi(2)) as u8,
+                            AlphaFormat: 0,
+                        },
+                    );
+                } else {
+                    cache.previous = None;
+                }
+            }
             self.hits
                 .extend(cache.hits.iter().cloned().map(|(mut r, act)| {
                     r[0] += l;
@@ -2306,22 +2483,63 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             && self.detail.is_none()
             && !self.settings
     }
-    pub fn scroll_by(&mut self, pixels: i32) {
-        if self.busy {
-            return;
+    pub fn scroll_by(&mut self, pixels: i32) -> bool {
+        if self.busy || self.detail.is_some() || self.settings || self.activity.open {
+            return false;
         }
-        if !self.scrolling() {
-            self.scroll_clock = Some(std::time::Instant::now());
+        let pending = self.target - self.scroll;
+        let reversal = pending != 0 && pending.signum() != pixels.signum();
+        let first = pending == 0 || reversal;
+        if reversal {
+            self.target = self.scroll;
         }
-        self.target = (self.target + pixels).clamp(0, self.limit);
+        self.target = self.target.saturating_add(pixels).clamp(0, self.limit);
         self.hover = 0.;
+        self.hub.fx.hovered = None;
+        self.art_fades.clear();
+        self.key_focus = None;
+        if self.target == self.scroll {
+            return false;
+        }
+        if first || !self.prefs[3] || style::reduced() {
+            self.scroll_clock = Some(std::time::Instant::now());
+            self.scroll = scroll_step(
+                self.scroll,
+                self.target,
+                0.016,
+                self.prefs[3] && !style::reduced(),
+            );
+            return true;
+        }
+        false
     }
     pub fn animate(&mut self) -> bool {
         let mut dirty = self.hub.fx.tick(self.busy);
+        if let Some(c) = self.hero_cache.as_mut() {
+            if let Some((_, stamp)) = &c.previous {
+                dirty = true;
+                if stamp.elapsed().as_millis() >= 240 || self.scroll >= c.key.2 || style::reduced()
+                {
+                    c.previous = None;
+                }
+            }
+        }
+        if !self.art_fades.is_empty() {
+            dirty = true;
+            self.art_fades
+                .retain(|_, t| !style::reduced() && t.elapsed().as_millis() < 160);
+        }
         if let Some((_, _, _, count)) = &self.spotlight {
             if !self.scrolling() {
                 if !self.hub.hidden && self.hub.last_move.elapsed().as_secs() >= 3 {
                     self.hub.hidden = true;
+                    dirty = true;
+                } else if !self.hub.hidden
+                    && !style::reduced()
+                    && !self.preview.paused
+                    && !self.preview.failed
+                    && self.hub.last_move.elapsed().as_millis() >= 2650
+                {
                     dirty = true;
                 }
                 if *count > 1
@@ -2364,13 +2582,13 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     .scroll_clock
                     .replace(now)
                     .map_or(0.016, |t| now.duration_since(t).as_secs_f32())
-                    .clamp(0.001, 0.05);
-                self.scroll += if self.prefs[3] && !style::reduced() && delta.abs() > 3 {
-                    let distance = (delta.abs() as f32 * (1. - (-dt / 0.052).exp())).round() as i32;
-                    delta.signum() * distance.max(1)
-                } else {
-                    delta
-                };
+                    .clamp(0.001, 0.15);
+                self.scroll = scroll_step(
+                    self.scroll,
+                    self.target,
+                    dt,
+                    self.prefs[3] && !style::reduced(),
+                );
                 dirty = true
             }
         }
@@ -2830,12 +3048,17 @@ pub unsafe fn cinema_fade(d: &Brush, [x, y, a, b]: Box4, top: i32, tint: u32) {
     d.wash([x, y, a * 75 / 100, b], 0xea000000 | tint, tint, false);
     d.wash([x, y, a * 49 / 100, b], 0x92090c12, 0x00090c12, false);
     d.wash([x, y, a, top], 0xdc090c12, 0x00090c12, true);
-    let fade = b * 39 / 100;
-    d.wash([x, y + b - fade, a, fade], 0x00090c12, 0xff090c12, true);
-    d.wash(
-        [x, y + b - fade / 2, a, fade / 2],
-        0x00090c12,
-        0xff090c12,
-        true,
-    );
+    let fade = b * 50 / 100;
+    let bg = style::palette().1;
+    let alpha = [0u32, 26, 112, 213, 255];
+    for i in 0..4 {
+        let top = y + b - fade + fade * i as i32 / 4;
+        let bottom = y + b - fade + fade * (i as i32 + 1) / 4;
+        d.wash(
+            [x, top, a, (bottom - top).max(1)],
+            alpha[i] << 24 | bg,
+            alpha[i + 1] << 24 | bg,
+            true,
+        );
+    }
 }
