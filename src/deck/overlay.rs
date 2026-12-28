@@ -710,7 +710,8 @@ impl Deck {
         let mut pane = std::mem::take(&mut self.dock_controls);
         pane.draw(parent, self.dock_rect, alpha, |d| {
             PatBlt(d.0, 0, 0, w, h, BLACKNESS);
-            style::glass(d, [7, h - 58, w - 14, 49], 24, false);
+            // Keep the seek controls directly on the video scrim, without
+            // a separate glass container obscuring the bottom of the picture.
             d.label(
                 [13, 8, w - 108, 22],
                 &self.series_title,

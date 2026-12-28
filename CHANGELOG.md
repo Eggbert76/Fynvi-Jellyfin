@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.0-alpha.3.2 - Mini-player refinement
+
+- Remove the glass panel behind the mini-player timeline, keeping the controls and subtle video scrim.
+
 ## 3.0.0-alpha.3.1 - Glass refinement
 
 - Keep the floating playback console and track popovers in stable native window layers; skip identical frame uploads and redraw controls only when their hover target changes. Avoid repeatedly raising the header or pause overlay and preserve seek, volume and fullscreen controls.
