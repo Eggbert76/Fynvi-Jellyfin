@@ -443,7 +443,7 @@ unsafe fn run(
                 },
             ),
             ("demuxer-max-bytes", "16MiB"),
-            ("hwdec", "auto-copy"),
+            ("hwdec", if job.software { "no" } else { "auto-copy" }),
             ("audio", "no"),
             ("sub", "no"),
             ("osc", "no"),
@@ -508,7 +508,9 @@ unsafe fn run(
                 8 => loaded = true,
                 _ => {}
             }
-            if !loaded && begin.elapsed().as_secs() > 12 {
+            if !job.sent.load(std::sync::atomic::Ordering::Relaxed)
+                && begin.elapsed().as_secs() > 12
+            {
                 break;
             }
             if update(ctx) & 1 != 0 {
@@ -524,6 +526,9 @@ unsafe fn run(
                     }
                 }
             }
+        }
+        if loaded && !job.sent.load(std::sync::atomic::Ordering::Relaxed) && !job.stopped() {
+            return Err("Preview decoder did not produce a frame".into());
         }
         return Ok(());
     }
@@ -780,5 +785,25 @@ fn player_load() {
     unsafe { run("", "test", 0, None, None, "DirectPlay", |_, _, _| {}).unwrap() }
 }
 pub fn preview(url: &str, auth: &str, job: preview::Job) -> Res<()> {
-    unsafe { run(url, auth, 0, None, Some(job), "Preview", |_, _, _| {}) }
+    let first = unsafe {
+        run(
+            url,
+            auth,
+            0,
+            None,
+            Some(job.clone()),
+            "Preview",
+            |_, _, _| {},
+        )
+    };
+    if first
+        .as_ref()
+        .is_err_and(|e| e == "Preview decoder did not produce a frame")
+        && !job.stopped()
+    {
+        let mut retry = job;
+        retry.software = true;
+        return unsafe { run(url, auth, 0, None, Some(retry), "Preview", |_, _, _| {}) };
+    }
+    first
 }

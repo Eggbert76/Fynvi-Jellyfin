@@ -1,13 +1,33 @@
-# Fynvi 2.5.0 - User guide
+# Fynvi 2.7.2 - User guide
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-2.5.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-2.7.2-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
 Fynvi saves a session token protected by Windows DPAPI under %LOCALAPPDATA%\Fynvi\session.bin (or the existing Luma profile directory). Sign out to remove it and request server logout. If the server is unavailable and you need to reset the session, close Fynvi and remove this file. No password is saved to disk by Fynvi.
 
+
+## Version 2.7.2
+
+Smooth scrolling now targets the active monitor refresh rate using a high-resolution animation clock when supported. Actual frame rates depend on GPU, CPU, Windows composition and artwork. The app falls back to ordinary timers when needed.
+
+## Version 2.7.1
+
+Settings expands across wide windows with a dedicated left sidebar and two-column preference groups where space allows. Smooth scrolling applies to both the library and Settings. Wheel events blend into continuing motion; reverse direction to cancel the previous travel. Reduced motion or disabling Smooth scrolling restores immediate movement.
+
+## Version 2.7.0
+
+Use Back during playback to dock the video inside Fynvi, or press P during full-size playback to switch to the movable, always-on-top compact window. Move the pointer over the mini-player to reveal its title, episode, play/pause, ten-second rewind and forward, mute, elapsed time and timeline. Click or drag the timeline to seek. The two top-right buttons return to the main video or stop playback. The controls fade when playback is active and no pointer movement occurs; reduced motion disables the fade animation.
+
+## Version 2.6.2
+
+Home plays muted previews automatically when Settings > Playback > Autoplay previews is enabled. Use the preview control at the top-right of the spotlight to start, stop, replay or retry a clip. If a preview cannot be played, Fynvi falls back to artwork. Autoplay preferences are preserved when upgrading.
+
+## Version 2.6.0
+
+Open the gear to find five settings categories. Appearance offers themes, accent, artwork and motion; Playback contains previews, next-episode, GPU and controller options; Integrations holds Seerr and Discord; Connection holds your server address, proxy and Jellyfin Web; Updates & support contains update checks, the optional trusted signed update folder, repair instructions and diagnostics. Server activity, Dashboard and Sign out have separate entries in the sidebar. Dashboard verifies the current Jellyfin account's administrator permission and the embedded web dashboard may still require its own sign-in. Use the wheel or Page Up and Page Down to reveal additional controls. Changes save immediately except editable service values, which have Save and Cancel buttons.
 
 ## Version 2.5.0
 
@@ -15,11 +35,11 @@ Fynvi is the new name for Luma. The playback header uses floating text and a sof
 
 ## Version 2.4.0
 
-Scroll responds immediately to wheel input, then settles smoothly. Reverse the wheel to change direction without waiting for the old movement. Reduced motion or disabling smooth scrolling makes scroll changes immediate. The shorter Home hero exposes Continue Watching earlier; hover or focus a spotlight thumbnail to see its title. Refresh library is in Explore (F5 still works). During playback, move the pointer to reveal the top-left title, season and episode with Back. Back returns to the library while the video continues in the dock at the bottom right. Select Return to video or the video itself to restore full-size playback, or X to stop. The separate always-on-top compact window remains available with P in full-size playback.
+Scroll responds immediately to wheel input, then settles smoothly. Reverse the wheel to change direction without waiting for the old movement. Reduced motion or disabling smooth scrolling makes scroll changes immediate. The shorter Home hero exposes Continue Watching earlier; hover or focus a spotlight thumbnail to see its title. Refresh library is in Explore (F5 still works). During playback, move the pointer to reveal the top-left title, season and episode with Back. Back returns to the library while the video continues in the dock at the bottom right. Select the expand icon to restore full-size playback, or X to stop. The separate always-on-top compact window remains available with P in full-size playback.
 
 ## Version 2.3.0
 
-Use Test connection on the sign-in screen to check reachability. Direct connections are the default; the Windows proxy option applies to Jellyfin API requests, not necessarily video playback or the embedded dashboard. Expired saved sessions return to sign-in with the server address retained. Back, navigation and Cancel remain available when loading. Use Tab or Shift+Tab to move focus and Enter or Space to activate a focused control. Page Up and Page Down scroll. Screen-reader support is not yet complete. More settings can export a local diagnostic log containing only predefined event codes; no automatic upload occurs. Playback progress sync is best effort when the server is unreachable.
+Use Test connection on the sign-in screen to check reachability. Direct connections are the default; the Windows proxy option applies to Jellyfin API requests, not necessarily video playback or the embedded dashboard. Expired saved sessions return to sign-in with the server address retained. Back, navigation and Cancel remain available when loading. Use Tab or Shift+Tab to move focus and Enter or Space to activate a focused control. Page Up and Page Down scroll. Screen-reader support is not yet complete. Updates & support can export a local diagnostic log containing only predefined event codes; no automatic upload occurs. Playback progress sync is best effort when the server is unreachable.
 
 ## Version 2.2.1
 
@@ -27,7 +47,7 @@ Improved restoration of the custom Windows frame after video playback.
 
 ## Version 2.2.0
 
-Open Server activity with F7, the people icon in the wide toolbar, or Explore > Server activity. Playback refreshes every 10 seconds while visible. Administrators can see all active streams and open the embedded Jellyfin dashboard; other accounts see only their own sessions. The dashboard uses the existing Jellyfin Web profile and may require a separate sign-in. Check for updates now uses the renamed Luma-Jellyfin repository.
+Open Server activity with F7, the people icon in the wide toolbar, or Explore > Server activity. Playback refreshes every 10 seconds while visible. Administrators can see all active streams; other accounts see only their own sessions. Open the embedded Jellyfin dashboard separately from the Settings sidebar. The dashboard uses the existing Jellyfin Web profile and may require a separate sign-in. Check for updates now uses the renamed Luma-Jellyfin repository.
 
 ## Version 2.1.1
 
@@ -35,11 +55,11 @@ Machine-wide Windows setup installs the playback dependencies before launch. Cho
 
 ## Version 2.1.0
 
-Standalone runtime management, negotiated playback with automatic startup fallback, and More settings > Check for updates to check the public GitHub release. Updates open the official release page only when you confirm.
+Standalone runtime management, negotiated playback with automatic startup fallback, and Updates & support > Check now to check the public GitHub release. Updates open the official release page only when you confirm.
 
 ## Version 2.0.3
 
-Seerr is optional and has no default server address. Configure your own address in More settings.
+Seerr is optional and has no default server address. Configure your own address in Settings > Integrations.
 
 ## Version 2.0.2
 
@@ -51,7 +71,7 @@ Right-click a card or click the three dots on Continue Watching. Use Up and Down
 
 ## Version 2.0
 
-Use the gear to choose Obsidian, Aurora, Ember, Midnight or Sakura. More settings still lets you override the accent. Reduced motion turns off the startup animation, hover scaling, animated placeholders, page and pause fades, automatic title rotation and episode hover clips. Switch off Autoplay separately to stop the main preview. The integrated title strip is for browsing. Drag empty space near the top to move the window. Playback uses standard Windows borders in windowed mode.
+Use the gear to choose Obsidian, Aurora, Ember, Midnight or Sakura. Appearance lets you override the accent. Reduced motion turns off the startup animation, hover scaling, animated placeholders, page and pause fades, automatic title rotation and episode hover clips. Switch off Autoplay separately to stop the main preview. The integrated title strip is for browsing. Drag empty space near the top to move the window. Playback uses standard Windows borders in windowed mode.
 
 Open a series to browse seasons. Leave the pointer over an available episode for about half a second to play a silent inline sample. Episode previews can reveal plot details. Cast portraits and format badges depend on Jellyfin metadata. Pause outside the compact player to see the logo or title, episode, time remaining and estimated finish. These estimates assume playback resumes now.
 
@@ -87,7 +107,7 @@ Fynvi keeps settings, watchlist metadata, browser profiles and cached images und
 
 ## Optional automatic updates
 
-For public releases, use More settings > Check for updates. Fynvi checks GitHub without Jellyfin credentials and opens the official release page with your confirmation. Installer execution remains manual. For optional signed local updates: Point Automatic update folder at an absolute local or shared directory containing Fynvi-X.Y.Z.exe and its matching Fynvi-X.Y.Z.exe.sig. At launch Fynvi checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
+For public releases, use Updates & support > Check now. Fynvi checks GitHub without Jellyfin credentials and opens the official release page with your confirmation. Installer execution remains manual. For optional signed local updates: Point Automatic update folder at an absolute local or shared directory containing Fynvi-X.Y.Z.exe and its matching Fynvi-X.Y.Z.exe.sig. At launch Fynvi checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
 
 Build with stable Rust targeting x86_64-pc-windows-msvc and the Windows SDK. Use cargo build --release --locked and cargo test --release --locked. Tests need the media and web runtimes. Set LUMA_BENCH=1 to include synthetic Home scroll timing. LUMA_SIGNED_TEST can point at a matching release executable with its adjacent signature to exercise the signature checks.
 

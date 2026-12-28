@@ -62,16 +62,124 @@ unsafe fn label_font(size: i32, bold: bool) -> HFONT {
         *c.0.entry((size, bold)).or_insert_with(|| font(size, bold))
     })
 }
+fn visible(dc: HDC, [x, y, w, h]: Box4) -> bool {
+    w > 0
+        && h > 0
+        && unsafe {
+            RectVisible(
+                dc,
+                &RECT {
+                    left: x,
+                    top: y,
+                    right: x + w + 1,
+                    bottom: y + h + 1,
+                },
+            ) != 0
+        }
+}
+// Artwork is repeatedly blitted from cached bitmaps while scrolling. Reuse
+// the memory DC instead of constructing a new GDI context for every card.
+struct CardDc(HDC);
+impl Drop for CardDc {
+    fn drop(&mut self) {
+        CARD_DC.with(|slot| {
+            let old = slot.0.replace(self.0);
+            if !old.is_null() {
+                unsafe {
+                    DeleteDC(old);
+                }
+            }
+        });
+    }
+}
+struct CardDcSlot(std::cell::Cell<HDC>);
+impl Drop for CardDcSlot {
+    fn drop(&mut self) {
+        let dc = self.0.get();
+        if !dc.is_null() {
+            unsafe {
+                DeleteDC(dc);
+            }
+        }
+    }
+}
+thread_local! { static CARD_DC: CardDcSlot = const { CardDcSlot(std::cell::Cell::new(null_mut())) }; }
+impl CardDc {
+    unsafe fn acquire(dc: HDC) -> Self {
+        let cached = CARD_DC.with(|slot| slot.0.replace(null_mut()));
+        Self(if cached.is_null() {
+            CreateCompatibleDC(dc)
+        } else {
+            cached
+        })
+    }
+}
 pub struct Brush(pub HDC);
 impl Brush {
+    /// Antialiased, alpha-aware rounded surface for prominent controls.
+    /// Leave the fast GDI panel path for dense scrolling thumbnail grids.
+    pub unsafe fn soft_panel(&self, [x, y, w, h]: Box4, argb: u32, corner: i32) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let mut g = null_mut();
+        let mut path = null_mut();
+        let mut brush = null_mut();
+        if gp::GdipCreateFromHDC(self.0, &mut g) != 0 {
+            self.panel([x, y, w, h], argb & 0xffffff, corner);
+            return;
+        }
+        gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias8x8);
+        let c = corner.clamp(1, w.min(h)) as f32;
+        let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+        if gp::GdipCreatePath(gp::FillModeWinding, &mut path) == 0
+            && gp::GdipCreateSolidFill(argb, &mut brush) == 0
+        {
+            for (ax, ay, start) in [
+                (x, y, 180.),
+                (x + w - c, y, 270.),
+                (x + w - c, y + h - c, 0.),
+                (x, y + h - c, 90.),
+            ] {
+                gp::GdipAddPathArc(path, ax, ay, c, c, start, 90.);
+            }
+            gp::GdipClosePathFigure(path);
+            gp::GdipFillPath(g, brush as _, path);
+        }
+        if !brush.is_null() {
+            gp::GdipDeleteBrush(brush as _);
+        }
+        if !path.is_null() {
+            gp::GdipDeletePath(path);
+        }
+        gp::GdipDeleteGraphics(g);
+    }
     pub unsafe fn panel(&self, [x, y, a, b]: Box4, c: u32, r: i32) {
-        let brush = CreateSolidBrush(rgb(style::tone(c)));
+        if a <= 0 || b <= 0 {
+            return;
+        }
+        let brush = GetStockObject(DC_BRUSH) as HBRUSH;
+        let old_colour = SetDCBrushColor(self.0, rgb(style::tone(c)));
+        if r == 0 {
+            FillRect(
+                self.0,
+                &RECT {
+                    left: x,
+                    top: y,
+                    right: x + a + 1,
+                    bottom: y + b + 1,
+                },
+                brush,
+            );
+            SetDCBrushColor(self.0, old_colour);
+            return;
+        }
         let prev = SelectObject(self.0, brush);
         let pen = SelectObject(self.0, GetStockObject(NULL_PEN));
         RoundRect(self.0, x, y, x + a + 1, y + b + 1, r, r);
         SelectObject(self.0, pen);
         SelectObject(self.0, prev);
-        DeleteObject(brush);
+        SetDCBrushColor(self.0, old_colour);
     }
     pub unsafe fn label(
         &self,
@@ -82,6 +190,9 @@ impl Brush {
         bold: bool,
         center: bool,
     ) {
+        if !visible(self.0, [x, y, a, b]) {
+            return;
+        }
         let f = label_font(size, bold);
         let prev = SelectObject(self.0, f);
         SetTextColor(self.0, rgb(c));
@@ -92,13 +203,13 @@ impl Brush {
             right: x + a,
             bottom: y + b,
         };
-        let mut metrics = TEXTMETRICW::default();
-        GetTextMetricsW(self.0, &mut metrics);
-        let line = metrics.tmHeight.max(1);
-        let count = if b >= 60 && !center {
-            (b / line).max(1)
+        let (line, count) = if b >= 60 && !center {
+            let mut metrics = TEXTMETRICW::default();
+            GetTextMetricsW(self.0, &mut metrics);
+            let line = metrics.tmHeight.max(1);
+            (line, (b / line).max(1))
         } else {
-            1
+            (b.max(1), 1)
         };
         let flags = DT_NOPREFIX
             | DT_END_ELLIPSIS
@@ -257,6 +368,9 @@ impl Image {
         self.show_card_alpha(dc, r, resume, 255);
     }
     pub unsafe fn show_card_alpha(&self, dc: HDC, [x, y, a, b]: Box4, resume: bool, alpha: u8) {
+        if !visible(dc, [x, y, a, b]) {
+            return;
+        }
         if let Some(logo) = &self.4 {
             let mut g = null_mut();
             let aw = a.min(self.1 * b / self.2).max(1);
@@ -268,7 +382,11 @@ impl Image {
             }
             return;
         }
-        let d = CreateCompatibleDC(dc);
+        let card_dc = CardDc::acquire(dc);
+        let d = card_dc.0;
+        if d.is_null() {
+            return;
+        }
         if RESIZING.get() {
             // Preserve the high-quality cache and avoid allocating an image for every drag step.
             let saved = SaveDC(dc);
@@ -301,7 +419,6 @@ impl Image {
             RestoreDC(dc, saved);
             DeleteObject(clip);
             SelectObject(d, prev);
-            DeleteDC(d);
             return;
         }
         let (mut cache, w, h, shaded) = self.3.get();
@@ -314,7 +431,6 @@ impl Image {
             cache = CreateCompatibleBitmap(dc, a, b);
             self.3.set((cache, a, b, resume));
             if cache.is_null() {
-                DeleteDC(d);
                 return;
             }
             let source = CreateCompatibleDC(dc);
@@ -383,7 +499,6 @@ impl Image {
         RestoreDC(dc, state);
         DeleteObject(clip);
         SelectObject(d, prev);
-        DeleteDC(d);
     }
     // Procedural twilight landscape for the welcome screen.
     pub unsafe fn dusk() -> Self {
@@ -643,6 +758,9 @@ impl Brush {
         DeleteObject(f);
     }
     pub unsafe fn wash(&self, [x, y, a, b]: Box4, from: u32, to: u32, vertical: bool) {
+        if !visible(self.0, [x, y, a, b]) {
+            return;
+        }
         let p = gp::Point { X: x, Y: y };
         let q = gp::Point {
             X: if vertical { x } else { x + a },

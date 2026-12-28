@@ -88,7 +88,6 @@ pub fn dashboard_url(base: &str) -> String {
 #[derive(Default)]
 pub struct Activity {
     pub open: bool,
-    pub dashboard: bool,
     serial: u64,
     pending: bool,
     last: Option<Instant>,
@@ -122,7 +121,6 @@ impl Activity {
     }
     pub fn due(&self) -> bool {
         self.open
-            && !self.dashboard
             && !self.pending
             && self
                 .last
@@ -186,7 +184,7 @@ impl Ui {
         } else {
             "Playback visible to your Jellyfin account"
         };
-        d.label([x, 99, span - 330, 48], "Now playing", 32, FG, true, false);
+        d.label([x, 99, span - 148, 48], "Now playing", 32, FG, true, false);
         d.label([x, 148, span - 40, 30], subtitle, 16, DIM, false, false);
         self.button(
             d,
@@ -199,15 +197,6 @@ impl Ui {
             Act::ActivityRefresh,
             false,
         );
-        if admin {
-            self.button(
-                d,
-                [width - x - 330, 104, 192, 42],
-                "Jellyfin dashboard",
-                Act::Dashboard,
-                true,
-            );
-        }
         if !self.activity.error.is_empty() {
             d.panel([x, 188, span, 100], PANEL, 18);
             d.label(

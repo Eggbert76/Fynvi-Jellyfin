@@ -143,11 +143,11 @@ pub unsafe fn splash(d: &Brush, w: i32, h: i32, t: Instant) {
         true,
     );
 }
-pub unsafe fn themes(u: &mut Ui, d: &Brush, x: i32, y: i32, w: i32) {
+pub unsafe fn themes(u: &mut Ui, d: &Brush, x: i32, y: i32, w: i32, h: i32) {
     let step = w / 5;
     for (i, &(name, bg, s, a, b)) in LOOKS.iter().enumerate() {
         let l = x + i as i32 * step;
-        let r = [l, y, step - 8, 58];
+        let r = [l, y, step - 8, h];
         let active = palette().0 == name;
         d.panel(
             r,
@@ -160,17 +160,17 @@ pub unsafe fn themes(u: &mut Ui, d: &Brush, x: i32, y: i32, w: i32) {
             },
             18,
         );
-        d.panel([l + 2, y + 2, step - 12, 54], bg, 16);
+        d.panel([l + 2, y + 2, step - 12, h - 4], bg, 16);
         d.wash(
-            [l + 10, y + 10, step - 28, 9],
+            [l + 10, y + 10, step - 28, if h >= 100 { 40 } else { 9 }],
             0xff000000 | a,
             0xff000000 | b,
             false,
         );
         d.label(
-            [l, y + 21, step - 8, 30],
+            [l, y + if h >= 100 { 60 } else { 21 }, step - 8, 30],
             name,
-            15,
+            if h >= 100 { 20 } else { 15 },
             if active { a } else { FG },
             true,
             true,

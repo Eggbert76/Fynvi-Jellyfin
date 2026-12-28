@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::HashMap;
 pub enum Msg {
+    DashboardAccess(u64, Res<bool>),
+    PublicUpdate(u64, Res<(String, bool)>),
     Activity(u64, Res<activity::Snapshot>),
     Changed(String, String, context::Command, Res<()>),
     PauseLogo(String, Vec<u8>),
@@ -34,7 +36,14 @@ pub enum Act {
     Bio,
     PlayNext,
     CancelNext,
-    Options,
+    SettingsPage(settings::Category),
+    Accent(usize),
+    ConfigToggle(&'static str),
+    EditSetting(&'static str),
+    CheckUpdate,
+    ReleasePage,
+    Repair,
+    Diagnostics,
     EditDone(bool),
     Tab(usize),
     More(usize),
@@ -75,11 +84,15 @@ pub struct Ui {
     pub reels: Vec<(String, String)>,
     pub hero_cache: Option<HeroCache>,
     pub scroll_clock: Option<std::time::Instant>,
+    pub(crate) scroll_motion: ScrollMotion,
     pub web_home: Option<web::Web>,
     pub prefs: [bool; 5],
     pub preview: preview::Preview,
+    // A deliberate preview request works even with autoplay disabled.
+    pub preview_manual: bool,
     pub spotlight: Option<(Box4, Value, i32, i32)>,
     pub settings: bool,
+    pub settings_state: settings::Settings,
     pub feature: i32,
     pub offsets: HashMap<String, usize>,
     pub target: i32,
@@ -130,27 +143,85 @@ pub(crate) fn title(v: &Value) -> String {
         txt(v, "Name").into()
     }
 }
-fn scroll_step(current: i32, target: i32, dt: f32, smooth: bool) -> i32 {
-    let delta = target - current;
-    if !smooth || delta.abs() <= 3 {
-        return target;
+/// Critically damped motion keeps velocity between wheel events and retains
+/// subpixel precision. A reversal discards outstanding travel immediately.
+#[derive(Default)]
+pub(crate) struct ScrollMotion {
+    position: f64,
+    velocity: f64,
+}
+impl ScrollMotion {
+    pub(crate) fn reset(&mut self, at: i32) {
+        self.position = at as f64;
+        self.velocity = 0.;
     }
-    let fraction = 1.0 - (-dt.clamp(0.001, 0.15) / 0.036).exp();
-    current
-        + delta.signum() * ((delta.abs() as f32 * fraction).round() as i32).clamp(1, delta.abs())
+    fn step(&mut self, current: i32, target: i32, dt: f64, smooth: bool) -> i32 {
+        if !smooth || current == target {
+            self.reset(target);
+            return target;
+        }
+        if self.position.round() as i32 != current {
+            self.reset(current);
+        }
+        let error = self.position - target as f64;
+        // Closed form critical damping: frame-rate independent, no overshoot.
+        let omega = 19.;
+        let t = dt.clamp(0., 0.25);
+        let c = self.velocity + omega * error;
+        let decay = (-omega * t).exp();
+        let next_error = (error + c * t) * decay;
+        let vel = (self.velocity - omega * c * t) * decay;
+        let next = target as f64 + next_error;
+        self.position = next.clamp(
+            current.min(target) as f64 - 0.49,
+            current.max(target) as f64 + 0.49,
+        );
+        self.velocity = vel;
+        let pixel = self.position.round() as i32;
+        if pixel == target || (next_error.abs() < 0.55 && vel.abs() < 12.) {
+            self.reset(target);
+            target
+        } else {
+            pixel
+        }
+    }
 }
 #[test]
 fn scroll_response() {
-    let start = scroll_step(0, 180, 0.016, true);
-    assert!((50..100).contains(&start));
-    let mut pos = start;
-    for _ in 0..10 {
-        pos = scroll_step(pos, 180, 0.016, true);
+    let mut m = ScrollMotion::default();
+    let first = m.step(0, 180, 0.016, true);
+    assert!((3..20).contains(&first));
+    let mut p = first;
+    for _ in 0..35 {
+        let old = p;
+        p = m.step(p, 180, 0.016, true);
+        assert!(p >= old && p <= 180);
     }
-    assert_eq!(pos, 180);
-    assert!(scroll_step(100, 0, 0.016, true) < 100);
-    assert_eq!(scroll_step(0, 180, 0.016, false), 180);
-    assert!(scroll_step(0, 180, 0.100, true) > 160);
+    assert_eq!(p, 180);
+    m.reset(120);
+    assert!(m.step(120, 0, 0.016, true) < 120);
+    assert_eq!(m.step(100, 0, 0.016, false), 0);
+    // The same elapsed time produces nearly identical output at two rates.
+    let mut a = ScrollMotion::default();
+    let mut b = ScrollMotion::default();
+    let (mut p, mut q) = (0, 0);
+    for _ in 0..10 {
+        p = a.step(p, 720, 0.010, true);
+    }
+    for _ in 0..5 {
+        q = b.step(q, 720, 0.020, true);
+    }
+    assert!(p.abs_diff(q) <= 2);
+    let previous_velocity = a.velocity;
+    let next = a.step(p, 900, 0.010, true);
+    assert!(next > p && previous_velocity > 0. && a.velocity > 0.);
+    // Single-pixel high resolution wheel events retain their fractional travel.
+    m.reset(0);
+    let mut p = 0;
+    for _ in 0..80 {
+        p = m.step(p, 1, 0.010, true);
+    }
+    assert_eq!(p, 1);
 }
 fn pos(v: &Value) -> i64 {
     num(&v["UserData"], "PlaybackPositionTicks").max(0)
@@ -181,6 +252,7 @@ impl Ui {
         self.activity.close();
         self.web_home = None;
         self.preview.clear();
+        self.preview_manual = false;
         self.hub.fx.inline.clear();
         self.hub.fx.hovered = None;
         self.hub.ctx.popup = None;
@@ -194,6 +266,7 @@ impl Ui {
         self.spotlight = None;
         self.hero_cache = None;
         self.settings = false;
+        self.settings_state.invalidate();
         self.art.clear();
         self.art_fades.clear();
         self.sections.clear();
@@ -282,6 +355,22 @@ impl Ui {
             .edits
             .iter()
             .position(|e| *e == current && IsWindowVisible(*e) != 0);
+        if self.settings && !self.hub.editing.is_empty() {
+            let index = self
+                .key_focus
+                .and_then(|r| order.iter().position(|o| *o == r));
+            if index.is_some_and(|i| {
+                if reverse {
+                    i == 0
+                } else {
+                    i + 1 == order.len()
+                }
+            }) {
+                self.key_focus = None;
+                SetFocus(self.edits[0]);
+                return;
+            }
+        }
         if login && !self.busy {
             if let Some(i) = input.filter(|i| *i < 3) {
                 if (!reverse && i < 2) || (reverse && i > 0) {
@@ -346,6 +435,23 @@ impl Ui {
     pub unsafe fn action(&mut self, act: Act) {
         self.key_focus = None;
         self.hub.ctx.popup = None;
+        if matches!(
+            act,
+            Act::Go(_)
+                | Act::Open(_)
+                | Act::Info(_)
+                | Act::Back
+                | Act::Settings
+                | Act::ServerActivity
+                | Act::Spotlight(_)
+                | Act::Play(_)
+                | Act::Now(_)
+                | Act::WebHome
+                | Act::Logout
+                | Act::Reload
+        ) {
+            self.preview_manual = false;
+        }
         if !matches!(act, Act::Spotlight(_)) {
             self.hero_cache = None;
         }
@@ -358,16 +464,18 @@ impl Ui {
             self.hub.fx.toast("Close the mini-player first.");
             return;
         }
+        if self.settings
+            && self.web_home.is_some()
+            && !self.activity.open
+            && matches!(act, Act::Back | Act::WebHome)
+        {
+            self.web_home = None;
+            self.hub.seerr = false;
+            self.settings_state.dashboard_web = false;
+            return;
+        }
         if self.activity.open {
             match act {
-                Act::Back | Act::ServerActivity | Act::WebHome if self.web_home.is_some() => {
-                    self.web_home = None;
-                    self.activity.dashboard = false;
-                    self.hub.seerr = false;
-                    if let Some(api) = self.api.clone() {
-                        self.activity.refresh(api, self.tx.clone());
-                    }
-                }
                 Act::Back | Act::ServerActivity => {
                     self.activity.close();
                 }
@@ -377,26 +485,6 @@ impl Ui {
                     }
                 }
                 Act::ActivityPage(n) => self.activity.shift(n),
-                Act::Dashboard if self.activity.snapshot.as_ref().is_some_and(|s| s.admin) => {
-                    if let Some(api) = &self.api {
-                        let parent = GetParent(self.edits[0]);
-                        let mut r = RECT::default();
-                        GetClientRect(parent, &mut r);
-                        self.hub.seerr = false;
-                        self.web_home = web::Web::open(
-                            parent,
-                            &activity::dashboard_url(&api.base),
-                            [0, 46, r.right, r.bottom - 46],
-                            false,
-                        );
-                        self.activity.dashboard = self.web_home.is_some();
-                        if !self.activity.dashboard {
-                            self.hub
-                                .fx
-                                .toast("WebView2 unavailable. Repair the installation.");
-                        }
-                    }
-                }
                 _ => {}
             }
             return;
@@ -409,6 +497,7 @@ impl Ui {
             && self.deck.is_none()
         {
             if let Some(api) = self.api.clone() {
+                self.settings_state.invalidate();
                 self.preview.clear();
                 self.hub.fx.inline.clear();
                 self.hub.fx.hovered = None;
@@ -416,6 +505,13 @@ impl Ui {
                 self.target = self.scroll;
                 self.activity.begin(api, self.tx.clone());
             }
+            return;
+        }
+        if self.settings && self.settings_action(&act) {
+            return;
+        }
+        if self.settings && matches!(act, Act::ServerActivity) && self.deck.is_some() {
+            self.hub.fx.toast("Close the mini-player first.");
             return;
         }
         if self.busy {
@@ -468,6 +564,7 @@ impl Ui {
         }
         if self.settings && matches!(act, Act::Back) {
             self.settings = false;
+            self.settings_state.invalidate();
             return;
         }
         if !matches!(
@@ -476,15 +573,19 @@ impl Ui {
                 | Act::Reduce
                 | Act::Toggle(_)
                 | Act::Settings
-                | Act::Options
                 | Act::ToggleProxy
                 | Act::EditDone(_)
+                | Act::WebHome
         ) {
-            self.settings = false
+            self.settings = false;
+            self.settings_state.invalidate();
         }
         match act {
             Act::ServerActivity | Act::Dashboard | Act::ActivityRefresh | Act::ActivityPage(_) => {}
             Act::WebHome => {
+                if self.settings {
+                    self.settings_state.invalidate();
+                }
                 self.hub.seerr = false;
                 if self.web_home.take().is_none() {
                     if let Some(api) = &self.api {
@@ -509,14 +610,29 @@ impl Ui {
             Act::Menu(v) => self.open_popup(v, self.mouse),
             Act::Info(v) => self.show_detail(v),
             Act::Explore
-            | Act::Options
             | Act::EditDone(_)
             | Act::Season
             | Act::SaveTitle
             | Act::Favourite
             | Act::Tab(_)
             | Act::More(_) => self.hub_action(act),
-            Act::Trailer => self.preview.toggle(),
+            Act::Trailer => {
+                if self.deck.is_some() {
+                    self.hub
+                        .fx
+                        .toast("Close the mini-player to preview a title.");
+                } else if !self.prefs[4] && !self.preview_manual {
+                    self.preview.clear();
+                    self.preview_manual = true;
+                    self.hub.since = std::time::Instant::now();
+                } else if !self.prefs[4] && self.preview_manual && !self.preview.paused {
+                    self.preview_manual = false;
+                    self.preview.clear();
+                } else {
+                    self.preview.toggle();
+                    self.hub.since = std::time::Instant::now();
+                }
+            }
             Act::Focus => {
                 ShowWindow(self.edits[3], SW_SHOWNA);
                 SetFocus(self.edits[3]);
@@ -548,9 +664,29 @@ impl Ui {
             }
             Act::Toggle(i) => {
                 self.prefs[i] = !self.prefs[i];
+                if i == 4 {
+                    self.preview.clear();
+                    self.preview_manual = false;
+                }
                 session::store(self.prefs);
             }
-            Act::Settings => self.settings = !self.settings,
+            Act::Settings => {
+                self.settings = !self.settings;
+                self.settings_state.invalidate();
+                self.settings_state.select(settings::Category::Appearance);
+                self.preview.clear();
+                self.hub.fx.inline.clear();
+                self.spotlight = None;
+                self.target = self.scroll;
+            }
+            Act::SettingsPage(_)
+            | Act::Accent(_)
+            | Act::ConfigToggle(_)
+            | Act::EditSetting(_)
+            | Act::CheckUpdate
+            | Act::ReleasePage
+            | Act::Repair
+            | Act::Diagnostics => {}
             Act::Spotlight(n) => {
                 self.hub.since = std::time::Instant::now();
                 self.feature = n
@@ -743,6 +879,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         while let Ok(msg) = self.rx.try_recv() {
             dirty = true;
             match msg {
+                Msg::DashboardAccess(serial, result) => self.dashboard_result(serial, result),
+                Msg::PublicUpdate(serial, result) => self.settings_update_result(serial, result),
                 Msg::Activity(serial, result) => self.activity.result(serial, result),
                 Msg::More(serial, data) => {
                     if serial == self.hub.serial
@@ -994,14 +1132,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub(crate) unsafe fn button(&mut self, d: &Brush, r: Box4, label: &str, a: Act, primary: bool) {
         let hot = inside(r, self.mouse) && !self.busy;
-        d.panel(
+        d.soft_panel(
             r,
-            match (primary, hot) {
-                (true, true) => 0xa6fbe8,
-                (true, false) => accent(),
-                (false, true) => 0x323b53,
-                _ => PANEL,
-            },
+            0xff000000
+                | match (primary, hot) {
+                    (true, true) => style::mix(accent(), FG, 24),
+                    (true, false) => accent(),
+                    (false, true) => style::mix(style::palette().2, accent(), 18),
+                    _ => style::palette().2,
+                },
             style::SMALL_CORNER,
         );
         d.label(r, label, 17, if primary { BG } else { FG }, true, true);
@@ -1016,23 +1155,30 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         resume: bool,
     ) {
         d.panel(r, PANEL, style::CARD_CORNER);
-        d.label(
-            [r[0] + 10, r[1] + r[3] / 2 - 16, r[2] - 20, 32],
-            txt(v, "Name"),
-            15,
-            DIM,
-            true,
-            true,
-        );
         let id = txt(v, "Id");
-        if id.is_empty() {
-            return;
-        }
         let key = format!(
             "/Items/{}/Images/Primary?maxWidth={}&quality=88",
             enc(id),
             if wide { 720 } else { 400 }
         );
+        // A fully drawn poster covers the placeholder lettering; don't
+        // measure and rasterise text that won't be visible this frame.
+        if !self.art.get(&key).is_some_and(|img| img.is_some())
+            || self.art_fades.contains_key(&key)
+            || id.is_empty()
+        {
+            d.label(
+                [r[0] + 10, r[1] + r[3] / 2 - 16, r[2] - 20, 32],
+                txt(v, "Name"),
+                15,
+                DIM,
+                true,
+                true,
+            );
+        }
+        if id.is_empty() {
+            return;
+        }
         self.card_image(d, r, key, resume);
     }
     unsafe fn image(&mut self, d: &Brush, r: Box4, key: String) {
@@ -1129,7 +1275,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.label([52, 0, 170, 46], "Back to Fynvi", 16, FG, true, false);
             d.label(
                 [width - 385, 0, 245, 46],
-                if self.activity.dashboard {
+                if self.settings_state.dashboard_web {
                     "Dashboard     /     F6"
                 } else if self.hub.seerr {
                     "Seerr     /     F6"
@@ -1149,8 +1295,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.hub.fx.finish(d, width, height);
             return;
         }
-        if !self.hub.editing.is_empty() {
-            self.edit_panel(d, width, height);
+        if self.settings {
+            for (i, e) in self.edits.into_iter().enumerate() {
+                if i != 0 || self.hub.editing.is_empty() {
+                    if IsWindowVisible(e) != 0 {
+                        ShowWindow(e, SW_HIDE);
+                    }
+                }
+            }
+            self.settings_view(d, width, height);
+            self.hub.fx.finish(d, width, height);
             return;
         }
         let signed = self.api.is_some();
@@ -1266,102 +1420,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let span = width - 2 * pad;
         let page = self.stack.last().map(|s| s.0.clone()).unwrap_or(Page::Home);
         let home = matches!(page, Page::Home);
-        if self.settings {
-            let x = l + (span - 770).max(0) / 2;
-            let sw = span.min(770);
-            let y = 80 + (height - 630).max(0) / 4;
-            style::themes(self, d, x, y + 44, sw);
-            self.button(
-                d,
-                [x + sw - 211, y, 204, 36],
-                if style::reduced() {
-                    "Reduced motion   On"
-                } else {
-                    "Reduced motion   Off"
-                },
-                Act::Reduce,
-                style::reduced(),
-            );
-            self.button(
-                d,
-                [x + sw - 403, y, 182, 36],
-                "Server activity   F7",
-                Act::ServerActivity,
-                false,
-            );
-            d.label([x, y, sw - 410, 42], "Appearance", 29, FG, true, false);
-            for (i, label) in [
-                "Show preview labels",
-                "Featured titles on Home",
-                "Large artwork",
-                "Smooth scrolling and hover effects",
-                "Autoplay trailers or short clips",
-            ]
-            .iter()
-            .enumerate()
-            {
-                let r = [x, y + 112 + i as i32 * 51, sw, 49];
-                let on = self.prefs[i];
-                d.panel(
-                    r,
-                    if inside(r, self.mouse) {
-                        0x232d39
-                    } else {
-                        PANEL
-                    },
-                    16,
-                );
-                d.label([x + 22, r[1], sw - 102, 49], label, 18, FG, true, false);
-                d.panel(
-                    [x + sw - 74, r[1] + 12, 50, 26],
-                    if on { accent() } else { 0x49505f },
-                    26,
-                );
-                d.panel(
-                    [x + sw - 70 + if on { 24 } else { 0 }, r[1] + 16, 18, 18],
-                    if on { BG } else { FG },
-                    18,
-                );
-                self.hits.push((r, Act::Toggle(i)));
-            }
-            d.label(
-                [x, y + 368, sw, 32],
-                &format!(
-                    "Fynvi {}     /     {}",
-                    env!("CARGO_PKG_VERSION"),
-                    self.api.as_ref().unwrap().base
-                ),
-                16,
-                DIM,
-                false,
-                false,
-            );
-            self.button(
-                d,
-                [x + 294, y + 407, 170, 44],
-                "Web Home   F6",
-                Act::WebHome,
-                false,
-            );
-            self.button(
-                d,
-                [x + 478, y + 407, 208, 44],
-                "More settings",
-                Act::Options,
-                false,
-            );
-            self.button(d, [x, y + 407, 130, 44], "Done", Act::Settings, true);
-            self.button(
-                d,
-                [x + 146, y + 407, 130, 44],
-                "Sign out",
-                Act::Logout,
-                false,
-            );
-        } else if let Some(v) = self.detail.clone() {
+        if let Some(v) = self.detail.clone() {
             let h = ((height - 100) * 61 / 100).clamp(266, 840);
             let y = 88;
-            if self.prefs[4]
+            if (self.prefs[4] || self.preview_manual)
                 && matches!(txt(&v, "Type"), "Series" | "Movie")
                 && self.status.is_empty()
             {
@@ -1424,9 +1486,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     if yy + h > 77 {
                         let v = features[index as usize];
                         let r = [0, yy, width, h];
-                        if self.prefs[4]
+                        if (self.prefs[4] || self.preview_manual)
                             && self.deck.is_none()
-                            && (yy == 0 || self.preview.selected())
+                            && (yy + h >= (h / 2).max(180) || self.preview.selected())
                         {
                             self.spotlight = Some((r, v.clone(), index, count));
                             self.preview.select(v);
@@ -1540,14 +1602,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                 })
                                 .unwrap_or(accent())
                         });
-                        for n in (1..=7).rev() {
-                            d.panel(
+                        for n in [5, 2] {
+                            d.soft_panel(
                                 [x - n, y - n, cw + 2 * n, ch + 2 * n],
-                                style::mix(
-                                    style::palette().1,
-                                    glow,
-                                    if n == 1 { 86 } else { (8 - n) as u32 * 6 },
-                                ),
+                                0xff000000
+                                    | style::mix(
+                                        style::palette().1,
+                                        glow,
+                                        if n == 2 { 65 } else { 16 },
+                                    ),
                                 18 + 2 * n,
                             );
                         }
@@ -1619,7 +1682,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             5,
                         );
                         if wide {
-                            d.panel([x + 12, y + 12, 104, 28], BG, 12);
+                            d.soft_panel([x + 12, y + 12, 104, 28], 0xd5090c12, 14);
                             d.label(
                                 [x + 12, y + 12, 104, 28],
                                 &format!(
@@ -1674,13 +1737,21 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             diameter,
                             diameter,
                         ];
-                        d.panel(play, if hot { accent() } else { FG }, diameter);
+                        d.soft_panel(play, 0xff000000 | if hot { accent() } else { FG }, diameter);
                         d.glyph(play, 0xe768, diameter * 2 / 5, BG);
                         self.hits.push((r, Act::Open(v.clone())));
                         self.hits.push((play, Act::Now(v.clone())));
                         let more = [x + cw - 51, y + 9, 40, 35];
-                        let over = inside(more, self.mouse);
-                        d.panel(more, if over { accent() } else { BG }, 24);
+                        let over = !self.scrolling() && inside(more, self.mouse);
+                        d.soft_panel(
+                            more,
+                            if over {
+                                0xff000000 | accent()
+                            } else {
+                                0xd5090c12
+                            },
+                            24,
+                        );
                         for n in 0..3 {
                             d.panel(
                                 [more[0] + 10 + 8 * n, more[1] + 15, 4, 4],
@@ -1701,7 +1772,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         );
                     } else if hot && !matches!(txt(v, "Type"), "Series" | "BoxSet") {
                         let play = [x + cw - 61, y + ch - 68, 48, 48];
-                        d.panel(play, accent(), 48);
+                        d.soft_panel(play, 0xff000000 | accent(), 48);
                         d.glyph(play, 0xe768, 21, BG);
                         self.hits.push((r, Act::Open(v.clone())));
                         self.hits.push((play, Act::Now(v.clone())));
@@ -1939,7 +2010,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         if self.detail.is_none() && !self.settings {
             let (sx, sw) = search_rect(width, pad);
-            d.panel([sx, 16, sw, 46], PANEL, 46);
+            d.soft_panel([sx, 16, sw, 46], 0xe6000000 | style::palette().2, 46);
             d.glyph([sx + 2, 16, 43, 46], 0xe721, 19, DIM);
             if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
                 d.label(
@@ -1962,21 +2033,30 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     unsafe fn cinema(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, index: i32, count: i32) {
         let full = [x, y, a, b];
         d.panel(full, BG, 0);
-        if self.prefs[4] && self.deck.is_none() {
+        let previewing = self.spotlight.is_some() && self.deck.is_none();
+        // Keep the cinematic canvas dark while a clip buffers. If it fails or
+        // the user explicitly stops it, restore the licensed library artwork.
+        let show_art = !previewing || self.preview.failed || self.preview.stopped();
+        if !show_art {
             if self.preview.selected() {
                 self.preview.paint_home(d.0, full);
             }
-        } else if v["BackdropImageTags"][0].is_string() {
+        } else if v["BackdropImageTags"][0].is_string() || v["ImageTags"]["Primary"].is_string() {
+            let kind = if v["BackdropImageTags"][0].is_string() {
+                "Backdrop/0"
+            } else {
+                "Primary"
+            };
             self.image(
                 d,
                 full,
                 format!(
-                    "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
+                    "/Items/{}/Images/{kind}?maxWidth=1920&quality=90",
                     enc(txt(v, "Id"))
                 ),
             );
         }
-        if !self.prefs[4] || self.deck.is_some() {
+        if show_art {
             cinema_fade(d, full, (b / 3).max(170), 0x172436);
         }
         let pad = margin(a);
@@ -2107,13 +2187,14 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             "Play"
         };
         let button = [left, base, btn * 3 + 12, btn];
-        d.panel(
+        d.soft_panel(
             button,
-            if inside(button, self.mouse) {
-                accent()
-            } else {
-                FG
-            },
+            0xff000000
+                | if inside(button, self.mouse) {
+                    accent()
+                } else {
+                    FG
+                },
             btn,
         );
         // Measure the actual label and centre the icon/text as a single group.
@@ -2151,7 +2232,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         ));
         let info = [left + button[2] + 10, base, btn * 2 + 32, btn];
         let info_hot = inside(info, self.mouse);
-        d.panel(info, if info_hot { 0x344251 } else { 0x1b2431 }, btn);
+        d.soft_panel(info, if info_hot { 0xe5344251 } else { 0xc51b2431 }, btn);
         d.glyph(
             [info[0] + 10, base, 26, btn],
             0xe946,
@@ -2167,101 +2248,38 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             true,
         );
         self.hits.push((info, Act::Info(v.clone())));
-        if self.spotlight.is_some()
-            && (!self.hub.hidden || self.preview.failed || self.preview.paused)
-        {
-            let show = self.prefs[0] || self.preview.failed;
-            let w = if !show {
-                36
-            } else if self.preview.failed || !self.preview.available {
-                184
+        if self.deck.is_none() {
+            let (label, icon, active) = if !previewing {
+                ("Play preview", 0xe768, false)
+            } else if self.preview.failed {
+                ("Retry preview", 0xe72c, false)
+            } else if self.preview.paused {
+                ("Replay preview", 0xe72c, false)
+            } else if !self.preview.available {
+                ("Loading preview…", 0xe71a, true)
+            } else if self.prefs[0] {
+                (self.preview.caption(), 0xe71a, true)
             } else {
-                150
+                ("Stop preview", 0xe71a, true)
             };
-            let r = [a - pad - w, y + 86, w, 32];
+            let r = [a - pad - 174, y + 86, 174, 36];
             let hot = inside(r, self.mouse);
-            let fade = if !self.preview.paused
-                && !self.preview.failed
-                && !style::reduced()
-                && !self.scrolling()
-            {
-                ((self.hub.last_move.elapsed().as_secs_f32() - 2.65) / 0.35).clamp(0., 1.)
-            } else {
-                0.
-            };
-            let background = if fade > 0. {
-                let mut s = window::Surface::new(d.0);
-                if s.reserve(d.0, r[2], r[3]) {
-                    BitBlt(s.dc, 0, 0, r[2], r[3], d.0, r[0], r[1], SRCCOPY);
-                    Some(s)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let clip = CreateRoundRectRgn(r[0], r[1], r[0] + r[2] + 1, r[1] + r[3] + 1, 32, 32);
-            let saved = SaveDC(d.0);
-            ExtSelectClipRgn(d.0, clip, RGN_AND);
-            d.wash(
-                r,
-                if hot { 0xe0273544 } else { 0x99101620 },
-                0xb0101620,
+            d.soft_panel(r, if hot { 0xe52b3948 } else { 0xc017202d }, 36);
+            let ink = if hot { accent() } else { FG };
+            d.glyph([r[0] + 9, r[1], 25, r[3]], icon, 14, ink);
+            d.label(
+                [r[0] + 36, r[1], r[2] - 45, r[3]],
+                label,
+                14,
+                ink,
                 true,
+                false,
             );
-            RestoreDC(d.0, saved);
-            DeleteObject(clip);
-            if show {
-                if !self.preview.paused {
-                    for i in 0..3 {
-                        let beat = (self.preview.elapsed() * 5.0 + i as f32 * 2.1).sin();
-                        let height = if self.prefs[3] && !style::reduced() {
-                            10 + (4. * beat) as i32
-                        } else {
-                            8 + i * 3
-                        };
-                        d.panel(
-                            [r[0] + 11 + i * 4, r[1] + 16 - height / 2, 2, height],
-                            accent(),
-                            3,
-                        );
-                    }
-                } else {
-                    d.glyph([r[0] + 4, r[1], 26, 32], 0xe8bd, 13, DIM);
-                }
-                d.label(
-                    [r[0] + 28, r[1], w - 58, 32],
-                    self.preview.caption(),
-                    12,
-                    FG,
-                    true,
-                    true,
-                );
-            }
-            d.glyph(
-                [r[0] + w - 34, r[1], 32, 32],
-                if self.preview.paused { 0xe72c } else { 0xe71a },
-                15,
-                if hot { accent() } else { FG },
-            );
-            if let Some(s) = background {
-                AlphaBlend(
-                    d.0,
-                    r[0],
-                    r[1],
-                    r[2],
-                    r[3],
-                    s.dc,
-                    0,
-                    0,
-                    r[2],
-                    r[3],
-                    BLENDFUNCTION {
-                        BlendOp: AC_SRC_OVER as u8,
-                        BlendFlags: 0,
-                        SourceConstantAlpha: (fade * 255.) as u8,
-                        AlphaFormat: 0,
-                    },
+            if active && self.preview.available {
+                d.soft_panel(
+                    [r[0] + r[2] - 14, r[1] + 15, 6, 6],
+                    0xff000000 | accent(),
+                    6,
                 );
             }
             self.hits.push((r, Act::Trailer));
@@ -2299,10 +2317,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     selected = Some(name.clone());
                 }
                 if active || hot {
-                    d.panel(
-                        [xx - 3, row - 3, w + 6, th + 6],
-                        if hot { FG } else { accent() },
-                        23,
+                    d.soft_panel(
+                        [xx - 2, row - 2, w + 4, th + 4],
+                        0xff000000 | if hot { FG } else { accent() },
+                        22,
                     );
                 }
                 d.panel(r, 0x182131, style::CARD_CORNER);
@@ -2477,38 +2495,68 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
     }
     pub fn scrolling(&self) -> bool {
-        !self.activity.open
-            && self.scroll != self.target
-            && !self.busy
-            && self.detail.is_none()
-            && !self.settings
+        if self.activity.open || self.web_home.is_some() {
+            return false;
+        }
+        if self.settings {
+            return self.settings_state.scroll != self.settings_state.target
+                && self.hub.editing.is_empty();
+        }
+        self.scroll != self.target && !self.busy && self.detail.is_none()
     }
     pub fn scroll_by(&mut self, pixels: i32) -> bool {
-        if self.busy || self.detail.is_some() || self.settings || self.activity.open {
+        if pixels == 0 || self.activity.open || self.web_home.is_some() {
+            return false;
+        }
+        let smooth = self.prefs[3] && !style::reduced();
+        if self.settings && self.hub.editing.is_empty() {
+            let st = &mut self.settings_state;
+            let prior = st.target - st.scroll;
+            let reversal = prior != 0 && prior.signum() != pixels.signum();
+            let first = prior == 0 || reversal;
+            if first {
+                st.target = st.scroll;
+                st.motion.reset(st.scroll);
+            }
+            st.target = st.target.saturating_add(pixels).clamp(0, st.limit);
+            self.key_focus = None;
+            if !smooth {
+                st.scroll = st.target;
+                st.motion.reset(st.scroll);
+                return true;
+            }
+            if first && st.target != st.scroll {
+                st.clock = Some(std::time::Instant::now());
+                st.scroll = st.motion.step(st.scroll, st.target, 0.012, true);
+                return true;
+            }
+            return false;
+        }
+        if self.busy || self.detail.is_some() || self.settings {
             return false;
         }
         let pending = self.target - self.scroll;
         let reversal = pending != 0 && pending.signum() != pixels.signum();
         let first = pending == 0 || reversal;
-        if reversal {
+        if first {
             self.target = self.scroll;
+            self.scroll_motion.reset(self.scroll);
         }
         self.target = self.target.saturating_add(pixels).clamp(0, self.limit);
         self.hover = 0.;
         self.hub.fx.hovered = None;
         self.art_fades.clear();
         self.key_focus = None;
-        if self.target == self.scroll {
-            return false;
+        if !smooth {
+            self.scroll = self.target;
+            self.scroll_motion.reset(self.scroll);
+            return true;
         }
-        if first || !self.prefs[3] || style::reduced() {
+        if first && self.target != self.scroll {
             self.scroll_clock = Some(std::time::Instant::now());
-            self.scroll = scroll_step(
-                self.scroll,
-                self.target,
-                0.016,
-                self.prefs[3] && !style::reduced(),
-            );
+            self.scroll = self
+                .scroll_motion
+                .step(self.scroll, self.target, 0.012, true);
             return true;
         }
         false
@@ -2531,10 +2579,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         if let Some((_, _, _, count)) = &self.spotlight {
             if !self.scrolling() {
-                if !self.hub.hidden && self.hub.last_move.elapsed().as_secs() >= 3 {
+                if *count == 0 && !self.hub.hidden && self.hub.last_move.elapsed().as_secs() >= 3 {
                     self.hub.hidden = true;
                     dirty = true;
-                } else if !self.hub.hidden
+                } else if *count == 0
+                    && !self.hub.hidden
                     && !style::reduced()
                     && !self.preview.paused
                     && !self.preview.failed
@@ -2548,8 +2597,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     && !style::reduced()
                     && self.hub.since.elapsed().as_secs() >= 30
                     && self.hub.last_move.elapsed().as_secs() >= 3
-                    && (!self.preview.paused || self.preview.ended())
+                    && self.preview.ended()
                 {
+                    self.preview_manual = false;
                     self.feature += 1;
                     self.hub.since = std::time::Instant::now();
                     dirty = true;
@@ -2573,30 +2623,52 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             };
             dirty = true
         }
-        if !self.busy && self.detail.is_none() && !self.settings {
+        let smooth = self.prefs[3] && !style::reduced();
+        let now = std::time::Instant::now();
+        if self.settings
+            && !self.activity.open
+            && self.web_home.is_none()
+            && self.hub.editing.is_empty()
+        {
+            let st = &mut self.settings_state;
+            st.target = st.target.clamp(0, st.limit);
+            if st.target != st.scroll {
+                let dt = st
+                    .clock
+                    .replace(now)
+                    .map_or(0.01, |t| now.duration_since(t).as_secs_f64());
+                let next = st.motion.step(st.scroll, st.target, dt, smooth);
+                dirty |= next != st.scroll;
+                st.scroll = next;
+            }
+        } else if !self.busy && self.detail.is_none() && !self.settings && !self.activity.open {
             self.target = self.target.clamp(0, self.limit);
-            let delta = self.target - self.scroll;
-            if delta != 0 {
-                let now = std::time::Instant::now();
+            if self.target != self.scroll {
                 let dt = self
                     .scroll_clock
                     .replace(now)
-                    .map_or(0.016, |t| now.duration_since(t).as_secs_f32())
-                    .clamp(0.001, 0.15);
-                self.scroll = scroll_step(
-                    self.scroll,
-                    self.target,
-                    dt,
-                    self.prefs[3] && !style::reduced(),
-                );
-                dirty = true
+                    .map_or(0.01, |t| now.duration_since(t).as_secs_f64());
+                let next = self
+                    .scroll_motion
+                    .step(self.scroll, self.target, dt, smooth);
+                dirty |= next != self.scroll;
+                self.scroll = next;
             }
         }
         dirty
     }
     pub(crate) unsafe fn icon_button(&mut self, d: &Brush, r: Box4, code: u32, act: Act) {
         let hot = inside(r, self.mouse);
-        d.panel(r, if hot { 0x30404a } else { PANEL }, r[3]);
+        d.soft_panel(
+            r,
+            0xe8000000
+                | if hot {
+                    style::mix(style::palette().2, accent(), 20)
+                } else {
+                    style::palette().2
+                },
+            r[3],
+        );
         d.glyph(r, code, 17, if hot { accent() } else { FG });
         self.hits.push((r, act));
     }

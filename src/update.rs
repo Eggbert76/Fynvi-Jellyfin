@@ -1,61 +1,25 @@
 use std::{fs, io::Write, path::Path};
 use windows::{core::PCWSTR, Win32::Security::Cryptography::*};
 const RELEASE_API: &str = "/repos/Eggbert76/Luma-Jellyfin/releases/latest";
-const RELEASE_PAGE: &str = "https://github.com/Eggbert76/Luma-Jellyfin/releases/latest";
+
 const REBRAND_API: &str = "/repos/Eggbert76/Fynvi-Jellyfin/releases/latest";
 const REBRAND_PAGE: &str = "https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest";
-static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn check_public() {
-    use std::sync::atomic::Ordering;
-    if CHECKING.swap(true, Ordering::AcqRel) {
-        return;
+pub fn public_status() -> Result<(String, bool), String> {
+    let bytes = crate::server::Api::public_get(REBRAND_API)
+        .or_else(|_| crate::server::Api::public_get(RELEASE_API))?;
+    release_status(&bytes, env!("CARGO_PKG_VERSION"))
+}
+pub fn open_release() {
+    unsafe {
+        let _ = windows::Win32::UI::Shell::ShellExecuteW(
+            None,
+            windows::core::w!("open"),
+            PCWSTR(crate::w(REBRAND_PAGE).as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
     }
-    std::thread::spawn(|| unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let (result, page) = match crate::server::Api::public_get(REBRAND_API) {
-            Ok(bytes) => (
-                release_status(&bytes, env!("CARGO_PKG_VERSION")),
-                REBRAND_PAGE,
-            ),
-            Err(_) => (
-                crate::server::Api::public_get(RELEASE_API)
-                    .and_then(|bytes| release_status(&bytes, env!("CARGO_PKG_VERSION"))),
-                RELEASE_PAGE,
-            ),
-        };
-        let (message, flags) = match result {
-            Ok((tag, true)) => (
-                format!("Fynvi {tag} is available. Open the official release page?"),
-                MB_YESNO | MB_ICONINFORMATION,
-            ),
-            Ok(_) => (
-                format!("Fynvi {} is up to date.", env!("CARGO_PKG_VERSION")),
-                MB_OK | MB_ICONINFORMATION,
-            ),
-            Err(e) => (
-                format!("Could not check GitHub for updates.\n{e}"),
-                MB_OK | MB_ICONWARNING,
-            ),
-        };
-        if MessageBoxW(
-            std::ptr::null_mut(),
-            crate::w(&message).as_ptr(),
-            crate::w("Fynvi · Updates").as_ptr(),
-            flags,
-        ) == IDYES
-        {
-            // Fixed official repository URL, never a URL supplied by a response.
-            let _ = windows::Win32::UI::Shell::ShellExecuteW(
-                None,
-                windows::core::w!("open"),
-                PCWSTR(crate::w(page).as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-            );
-        }
-        CHECKING.store(false, Ordering::Release);
-    });
 }
 fn release_status(bytes: &[u8], installed: &str) -> Result<(String, bool), String> {
     let release: serde_json::Value =

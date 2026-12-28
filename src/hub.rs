@@ -410,31 +410,6 @@ impl Ui {
 }
 
 impl Ui {
-    pub unsafe fn edit_panel(&mut self, d: &Brush, width: i32, height: i32) {
-        let x = (width - 600) / 2;
-        let y = height / 2 - 100;
-        let prompt = match self.hub.editing.as_str() {
-            "discord" => "Discord application ID · clear to disable sharing",
-            "updates" => "Trusted signed release folder · clear to disable",
-            _ => "Seerr server URL",
-        };
-        d.label([x, y, 600, 44], prompt, 21, FG, true, false);
-        d.panel([x, y + 60, 600, 50], PANEL, 18);
-        for e in &self.edits[1..] {
-            ShowWindow(*e, SW_HIDE);
-        }
-        MoveWindow(self.edits[0], x + 14, y + 72, 568, 24, 1);
-        ShowWindow(self.edits[0], SW_SHOW);
-        self.button(d, [x, y + 132, 134, 44], "Save", Act::EditDone(true), true);
-        self.button(
-            d,
-            [x + 150, y + 132, 134, 44],
-            "Cancel",
-            Act::EditDone(false),
-            false,
-        );
-        d.label([x, y + 182, 600, 45], &self.status, 16, FG, false, false);
-    }
     pub unsafe fn hub_action(&mut self, act: Act) {
         let h = GetParent(self.edits[0]);
         let api = self.api.clone().unwrap();
@@ -513,7 +488,7 @@ impl Ui {
                     "Watchlist".into(),
                     "Search or request in Seerr".into(),
                     "Seerr requests".into(),
-                    "Server activity / dashboard   F7".into(),
+                    "Server activity   F7".into(),
                     "Refresh library   F5".into(),
                 ],
             ) {
@@ -575,86 +550,12 @@ impl Ui {
                             self.status = "WebView2 unavailable".into()
                         }
                     } else {
-                        self.status = "Set your Seerr address in More settings first.".into();
+                        self.status =
+                            "Set your Seerr address in Settings > Integrations first.".into();
                     }
                 }
                 _ => {}
             },
-            Act::Options => {
-                let mut labels = vec![
-                    "Accent colour".into(),
-                    "Seerr address".into(),
-                    "Discord activity sharing…".into(),
-                    "Automatic update folder…".into(),
-                ];
-                let toggles = [
-                    ("rotate", "Rotate previews"),
-                    ("next", "Autoplay next episode"),
-                    ("gpu", "GPU presentation"),
-                    ("controller", "Controller input"),
-                ];
-                for (k, label) in toggles {
-                    labels.push(format!(
-                        "{label}     {}",
-                        if self.hub.enabled(k) { "On" } else { "Off" }
-                    ));
-                }
-                labels.push("Repair installation".into());
-                labels.push("Check for updates".into());
-                labels.push(format!(
-                    "Windows system proxy: {}",
-                    if self.hub.config["system_proxy"] == true {
-                        "On"
-                    } else {
-                        "Off"
-                    }
-                ));
-                labels.push("Export privacy-safe diagnostics".into());
-                let n = menu(h, &labels);
-                match n {
-                    1 => {
-                        let i = menu(
-                            h,
-                            &["Mint", "Lilac", "Ice", "Amber", "Rose"].map(String::from),
-                        );
-                        if i > 0 {
-                            set_accent(i - 1);
-                            self.hub.config["colour"] = json!(i - 1);
-                        }
-                    }
-                    2..=4 => {
-                        let k = ["seerr", "discord", "updates"][n - 2];
-                        self.hub.editing = k.into();
-                        SetWindowTextW(self.edits[0], w(txt(&self.hub.config, k)).as_ptr());
-                        ShowWindow(self.edits[0], SW_SHOW);
-                        SetFocus(self.edits[0]);
-                        SendMessageW(self.edits[0], 0xb1, 0, -1);
-                    }
-                    5..=8 => {
-                        let k = toggles[n - 5].0;
-                        self.hub.config[k] = json!(!self.hub.enabled(k));
-                    }
-                    9 => runtime::setup(),
-                    10 => update::check_public(),
-                    11 => self.action(Act::ToggleProxy),
-                    12 => match crate::diagnostics::export() {
-                        Ok(path) => {
-                            self.hub.fx.toast("Diagnostics exported");
-                            let _ = windows::Win32::UI::Shell::ShellExecuteW(
-                                None,
-                                windows::core::w!("open"),
-                                windows::core::PCWSTR(w(&path.to_string_lossy()).as_ptr()),
-                                windows::core::PCWSTR::null(),
-                                windows::core::PCWSTR::null(),
-                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                            );
-                        }
-                        Err(_) => self.hub.fx.toast("Could not export diagnostics"),
-                    },
-                    _ => {}
-                }
-                self.hub.save();
-            }
             Act::EditDone(ok) => {
                 let k = self.hub.editing.clone();
                 let value = read(self.edits[0]).trim().to_string();
@@ -672,6 +573,12 @@ impl Ui {
                     self.hub.save();
                 }
                 self.hub.editing.clear();
+                SendMessageW(
+                    self.edits[0],
+                    0x1501,
+                    1,
+                    w("Server address (HTTPS by default)").as_ptr() as _,
+                );
                 SetWindowTextW(self.edits[0], w(&api.base).as_ptr());
                 ShowWindow(self.edits[0], SW_HIDE);
                 SetFocus(h);

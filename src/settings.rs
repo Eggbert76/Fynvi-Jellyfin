@@ -1,0 +1,946 @@
+//! Native settings hub. All preferences retain their existing storage keys.
+use super::*;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Category {
+    #[default]
+    Appearance,
+    Playback,
+    Integrations,
+    Server,
+    Updates,
+}
+impl Category {
+    pub const ALL: [(Self, &'static str, u32); 5] = [
+        (Self::Appearance, "Appearance", 0xe790),
+        (Self::Playback, "Playback", 0xe768),
+        (Self::Integrations, "Integrations", 0xe943),
+        (Self::Server, "Connection", 0xe968),
+        (Self::Updates, "Updates & support", 0xe895),
+    ];
+}
+#[derive(Default)]
+pub struct Settings {
+    pub category: Category,
+    pub scroll: i32,
+    pub target: i32,
+    pub(crate) motion: ui::ScrollMotion,
+    pub clock: Option<std::time::Instant>,
+    pub limit: i32,
+    pub scroll_track: Option<Box4>,
+    pub dragging: bool,
+    pub serial: u64,
+    pub dashboard_pending: bool,
+    pub dashboard_web: bool,
+    pub dashboard_status: String,
+    pub checking: bool,
+    pub update_status: String,
+    pub update_available: bool,
+    pub repair_help: bool,
+}
+impl Settings {
+    pub fn select(&mut self, c: Category) {
+        self.category = c;
+        self.scroll = 0;
+        self.target = 0;
+        self.motion.reset(0);
+        self.clock = None;
+        self.limit = 0;
+        self.scroll_track = None;
+        self.dragging = false;
+        self.dashboard_status.clear();
+    }
+    pub fn invalidate(&mut self) {
+        self.serial = self.serial.wrapping_add(1);
+        self.dashboard_pending = false;
+        self.checking = false;
+        self.dashboard_web = false;
+        self.dragging = false;
+        self.scroll_track = None;
+        self.target = self.scroll;
+        self.motion.reset(self.scroll);
+    }
+}
+fn surface() -> u32 {
+    style::palette().2
+}
+fn border() -> u32 {
+    style::mix(style::palette().1, FG, 12)
+}
+fn hot() -> u32 {
+    style::mix(surface(), accent(), 12)
+}
+
+impl Ui {
+    unsafe fn settings_nav(
+        &mut self,
+        d: &Brush,
+        r: Box4,
+        name: &str,
+        glyph: u32,
+        selected: bool,
+        act: Act,
+    ) {
+        let hover = inside(r, self.mouse);
+        if selected || hover {
+            d.panel(
+                r,
+                if selected {
+                    style::mix(surface(), accent(), 15)
+                } else {
+                    hot()
+                },
+                14,
+            );
+        }
+        if selected {
+            d.panel([r[0] + 1, r[1] + 10, 3, r[3] - 20], accent(), 4);
+        }
+        let ink = if selected { accent() } else { FG };
+        d.glyph(
+            [r[0] + 8, r[1], 32, r[3]],
+            glyph,
+            if r[3] >= 48 { 21 } else { 17 },
+            ink,
+        );
+        d.label(
+            [r[0] + 48, r[1], r[2] - 54, r[3]],
+            name,
+            if r[3] >= 48 { 20 } else { 16 },
+            ink,
+            selected,
+            false,
+        );
+        self.hits.push((r, act));
+    }
+    unsafe fn settings_heading(&self, d: &Brush, x: i32, y: i32, w: i32, title: &str, desc: &str) {
+        d.label(
+            [x, y, w, 49],
+            title,
+            if w >= 1900 { 40 } else { 32 },
+            FG,
+            true,
+            false,
+        );
+        d.label(
+            [x, y + 48, w, 28],
+            desc,
+            if w >= 1900 { 20 } else { 16 },
+            DIM,
+            false,
+            false,
+        );
+    }
+    unsafe fn settings_section(&self, d: &Brush, x: i32, y: i32, w: i32, title: &str) {
+        d.label(
+            [x, y, w, 32],
+            title,
+            if w >= 1200 { 22 } else { 18 },
+            FG,
+            true,
+            false,
+        );
+    }
+    unsafe fn settings_row(
+        &mut self,
+        d: &Brush,
+        r: Box4,
+        title: &str,
+        desc: &str,
+        action: Act,
+        on: Option<bool>,
+        label: &str,
+    ) {
+        let [x, y, w, h] = r;
+        let hover = !self.scrolling() && inside(r, self.mouse);
+        d.panel(r, border(), 16);
+        d.panel(
+            [x + 1, y + 1, w - 2, h - 2],
+            if hover { hot() } else { surface() },
+            14,
+        );
+        let big = h >= 95;
+        let reserved = if on.is_some() {
+            if big {
+                112
+            } else {
+                92
+            }
+        } else {
+            if big {
+                190
+            } else {
+                160
+            }
+        };
+        d.label(
+            [
+                x + 18,
+                y + (h - if big { 62 } else { 48 }) / 2,
+                w - reserved - 24,
+                if big { 32 } else { 27 },
+            ],
+            title,
+            if big { 24 } else { 17 },
+            FG,
+            true,
+            false,
+        );
+        d.label(
+            [
+                x + 18,
+                y + (h - if big { 62 } else { 48 }) / 2 + if big { 35 } else { 28 },
+                w - reserved - 24,
+                if big { 27 } else { 24 },
+            ],
+            desc,
+            if big { 18 } else { 14 },
+            DIM,
+            false,
+            false,
+        );
+        if let Some(on) = on {
+            let (sw, sh) = if big { (62, 34) } else { (44, 26) };
+            let switch = [x + w - sw - 22, y + (h - sh) / 2, sw, sh];
+            d.soft_panel(
+                switch,
+                0xff000000
+                    | if on {
+                        accent()
+                    } else {
+                        style::mix(surface(), FG, 24)
+                    },
+                sh,
+            );
+            let knob = sh - 8;
+            d.soft_panel(
+                [
+                    switch[0] + 4 + if on { sw - sh } else { 0 },
+                    switch[1] + 4,
+                    knob,
+                    knob,
+                ],
+                0xff000000 | if on { BG } else { FG },
+                knob,
+            );
+        } else {
+            let (bw, bh) = if big { (154, 44) } else { (126, 36) };
+            let button = [x + w - bw - 18, y + (h - bh) / 2, bw, bh];
+            d.panel(
+                button,
+                style::mix(surface(), FG, if hover { 17 } else { 8 }),
+                12,
+            );
+            d.label(
+                button,
+                label,
+                if big { 17 } else { 14 },
+                if hover { accent() } else { FG },
+                true,
+                true,
+            );
+        }
+        self.hits.push((r, action));
+    }
+    pub unsafe fn settings_view(&mut self, d: &Brush, width: i32, height: i32) {
+        self.settings_state.scroll_track = None;
+        let outer = (width / 25).clamp(24, 64);
+        let span = width - outer * 2;
+        let left = outer;
+        let rail = (width / 9).clamp(218, 300);
+        let x = left + rail + 34;
+        let w = span - rail - 48;
+        let top = 100;
+        let roomy = width >= 2200 && height >= 760;
+        let navstep = if roomy { 52 } else { 40 };
+        let split = top + 50 + 5 * navstep;
+        let bottom = height - 20;
+        // Native header and quiet sidebar share the app's active theme.
+        d.panel([0, 0, width, height], BG, 0);
+        self.icon_button(d, [left, 16, 44, 44], 0xe72b, Act::Back);
+        d.logo(left + 58, 20);
+        d.label([left + 216, 12, 220, 55], "Settings", 23, FG, true, false);
+        d.panel([left, 78, span, 1], border(), 0);
+        d.panel([left, top, rail, height - top - 20], surface(), 20);
+        d.label(
+            [left + 16, top + 10, rail - 32, 26],
+            "Preferences",
+            13,
+            DIM,
+            true,
+            false,
+        );
+        for (i, (category, label, glyph)) in Category::ALL.into_iter().enumerate() {
+            self.settings_nav(
+                d,
+                [
+                    left + 8,
+                    top + 42 + i as i32 * navstep,
+                    rail - 16,
+                    navstep - 2,
+                ],
+                label,
+                glyph,
+                self.settings_state.category == category,
+                Act::SettingsPage(category),
+            );
+        }
+        d.panel([left + 16, split, rail - 32, 1], border(), 0);
+        d.label(
+            [left + 16, split + 9, rail - 32, 25],
+            "Jellyfin",
+            13,
+            DIM,
+            true,
+            false,
+        );
+        self.settings_nav(
+            d,
+            [left + 8, split + 39, rail - 16, navstep - 2],
+            "Server activity",
+            0xe716,
+            false,
+            Act::ServerActivity,
+        );
+        self.settings_nav(
+            d,
+            [left + 8, split + 39 + navstep, rail - 16, navstep - 2],
+            "Dashboard",
+            0xe9d9,
+            false,
+            Act::Dashboard,
+        );
+        // Keep Sign out reachable even at the minimum window height.
+        self.settings_nav(
+            d,
+            [left + 8, split + 39 + 2 * navstep, rail - 16, navstep - 2],
+            "Sign out",
+            0xe8ac,
+            false,
+            Act::Logout,
+        );
+        if height > 620 {
+            d.label(
+                [left + 16, height - 66, rail - 32, 26],
+                &format!("Fynvi {}", env!("CARGO_PKG_VERSION")),
+                13,
+                DIM,
+                false,
+                false,
+            );
+        }
+        if !self.hub.editing.is_empty() {
+            self.hits.clear();
+            self.settings_editor(d, x, top, w);
+            return;
+        }
+        let (title, desc) = match self.settings_state.category {
+            Category::Appearance => ("Appearance", "Make Fynvi feel like home."),
+            Category::Playback => ("Playback", "Choose how previews and videos behave."),
+            Category::Integrations => {
+                ("Integrations", "Connect optional services to your library.")
+            }
+            Category::Server => (
+                "Connection",
+                "Manage your Jellyfin connection and server access.",
+            ),
+            Category::Updates => (
+                "Updates & support",
+                "Keep Fynvi current and troubleshoot your installation.",
+            ),
+        };
+        let description = if self.settings_state.dashboard_pending {
+            "Checking administrator permission…"
+        } else if !self.settings_state.dashboard_status.is_empty() {
+            &self.settings_state.dashboard_status
+        } else {
+            desc
+        };
+        self.settings_heading(d, x, top, w, title, description);
+        let clip_top = top + 86;
+        let saved = SaveDC(d.0);
+        IntersectClipRect(d.0, x, clip_top, x + w, bottom);
+        let start = self.hits.len();
+        let mut y = clip_top - self.settings_state.scroll;
+        let row = if roomy { 112 } else { 76 };
+        let columns = if w >= 1450 { 2 } else { 1 };
+        let gap = 16;
+        let cell = (w - gap * (columns - 1)) / columns;
+        let mut col = 0;
+        macro_rules! flush {
+            () => {
+                if col != 0 {
+                    y += row;
+                    col = 0;
+                }
+            };
+        }
+        macro_rules! item {
+            ($title:expr,$desc:expr,$act:expr,$on:expr,$label:expr) => {{
+                self.settings_row(
+                    d,
+                    [x + col * (cell + gap), y, cell, row - 8],
+                    $title,
+                    $desc,
+                    $act,
+                    $on,
+                    $label,
+                );
+                col += 1;
+                if col == columns {
+                    y += row;
+                    col = 0;
+                }
+            }};
+        }
+        macro_rules! toggle {
+            ($title:expr,$desc:expr,$act:expr,$on:expr) => {{
+                item!($title, $desc, $act, Some($on), "");
+            }};
+        }
+        match self.settings_state.category {
+            Category::Appearance => {
+                let paired = columns == 2;
+                let tile_h = if roomy { 108 } else { 58 };
+                let palette_width = if paired { cell } else { w };
+                self.settings_section(d, x, y, palette_width, "Theme");
+                style::themes(self, d, x, y + 36, palette_width, tile_h);
+                let ax = if paired { x + cell + gap } else { x };
+                if !paired {
+                    y += tile_h + 54;
+                }
+                self.settings_section(d, ax, y, palette_width, "Accent colour");
+                y += 36;
+                let colours = [
+                    ("Mint", 0x68ead1),
+                    ("Lilac", 0xb69bff),
+                    ("Ice", 0x7dcaff),
+                    ("Amber", 0xffb981),
+                    ("Rose", 0xff92b8),
+                    ("Silver", 0xe1e4ed),
+                ];
+                let step = palette_width / 6;
+                for (i, (name, c)) in colours.into_iter().enumerate() {
+                    let r = [ax + i as i32 * step, y, step - 8, tile_h];
+                    let selected = accent() == c;
+                    d.panel(r, if selected { c } else { border() }, 14);
+                    d.panel(
+                        [r[0] + 2, y + 2, r[2] - 4, tile_h - 4],
+                        if inside(r, self.mouse) {
+                            hot()
+                        } else {
+                            surface()
+                        },
+                        12,
+                    );
+                    let dot = if roomy { 34 } else { 18 };
+                    d.soft_panel(
+                        [
+                            r[0] + r[2] / 2 - dot / 2,
+                            y + if roomy { 15 } else { 8 },
+                            dot,
+                            dot,
+                        ],
+                        0xff000000 | c,
+                        dot,
+                    );
+                    d.label(
+                        [
+                            r[0],
+                            y + if roomy { 60 } else { 30 },
+                            r[2],
+                            if roomy { 36 } else { 22 },
+                        ],
+                        name,
+                        if roomy { 18 } else { 13 },
+                        if selected { c } else { FG },
+                        selected,
+                        true,
+                    );
+                    self.hits.push((r, Act::Accent(i)));
+                }
+                y += tile_h + 32;
+                self.settings_section(d, x, y, w, "Library & motion");
+                y += 36;
+                toggle!(
+                    "Featured titles",
+                    "Show the cinematic spotlight on Home.",
+                    Act::Toggle(1),
+                    self.prefs[1]
+                );
+                toggle!(
+                    "Large artwork",
+                    "Use larger cards throughout the library.",
+                    Act::Toggle(2),
+                    self.prefs[2]
+                );
+                toggle!(
+                    "Smooth scrolling",
+                    "Continuous wheel scrolling and subtle hover animation.",
+                    Act::Toggle(3),
+                    self.prefs[3]
+                );
+                toggle!(
+                    "Reduced motion",
+                    "Reduce animations and automatic spotlight rotation.",
+                    Act::Reduce,
+                    style::reduced()
+                );
+            }
+            Category::Playback => {
+                self.settings_section(d, x, y, w, "Previews");
+                y += 36;
+                toggle!(
+                    "Autoplay previews",
+                    "Play muted trailers or short clips on Home.",
+                    Act::Toggle(4),
+                    self.prefs[4]
+                );
+                toggle!(
+                    "Preview labels",
+                    "Display the preview type where available.",
+                    Act::Toggle(0),
+                    self.prefs[0]
+                );
+                toggle!(
+                    "Rotate spotlight",
+                    "Advance featured titles automatically when idle.",
+                    Act::ConfigToggle("rotate"),
+                    self.hub.enabled("rotate")
+                );
+                flush!();
+                y += 10;
+                self.settings_section(d, x, y, w, "Player");
+                y += 36;
+                toggle!(
+                    "Autoplay next episode",
+                    "Continue to the next episode when playback ends.",
+                    Act::ConfigToggle("next"),
+                    self.hub.enabled("next")
+                );
+                toggle!(
+                    "GPU presentation",
+                    "Use accelerated presentation where supported.",
+                    Act::ConfigToggle("gpu"),
+                    self.hub.enabled("gpu")
+                );
+                toggle!(
+                    "Controller input",
+                    "Allow compatible game controllers to navigate.",
+                    Act::ConfigToggle("controller"),
+                    self.hub.enabled("controller")
+                );
+            }
+            Category::Integrations => {
+                self.settings_section(d, x, y, w, "Connected services");
+                y += 36;
+                let seerr = txt(&self.hub.config, "seerr").to_string();
+                item!(
+                    "Seerr",
+                    if seerr.is_empty() {
+                        "Not configured — request movies and shows."
+                    } else {
+                        &seerr
+                    },
+                    Act::EditSetting("seerr"),
+                    None,
+                    "Configure"
+                );
+                let discord = !txt(&self.hub.config, "discord").is_empty();
+                item!(
+                    "Discord Rich Presence",
+                    if discord {
+                        "Configured — share your current playback."
+                    } else {
+                        "Not configured — optional playback sharing."
+                    },
+                    Act::EditSetting("discord"),
+                    None,
+                    "Configure"
+                );
+            }
+            Category::Server => {
+                let base = self
+                    .api
+                    .as_ref()
+                    .map(|a| a.base.clone())
+                    .unwrap_or_default();
+                self.settings_section(d, x, y, w, "Current server");
+                y += 36;
+                d.panel([x, y, w, 80], surface(), 16);
+                d.panel([x + 18, y + 18, 10, 10], accent(), 10);
+                d.label(
+                    [x + 38, y + 8, w - 56, 28],
+                    "Signed in to Jellyfin",
+                    17,
+                    FG,
+                    true,
+                    false,
+                );
+                d.label([x + 18, y + 40, w - 36, 30], &base, 15, DIM, false, false);
+                y += 94;
+                toggle!(
+                    "Windows system proxy",
+                    "Use Windows proxy settings for Jellyfin API requests.",
+                    Act::ToggleProxy,
+                    self.hub.config["system_proxy"] == true
+                );
+                item!(
+                    "Jellyfin Web",
+                    "Open the server's web interface inside Fynvi.",
+                    Act::WebHome,
+                    None,
+                    "Open"
+                );
+                item!(
+                    "Server activity",
+                    "View active playback and streaming methods.",
+                    Act::ServerActivity,
+                    None,
+                    "Open"
+                );
+                item!(
+                    "Jellyfin dashboard",
+                    "Administrator access is checked before opening.",
+                    Act::Dashboard,
+                    None,
+                    if self.settings_state.dashboard_pending {
+                        "Checking…"
+                    } else {
+                        "Open"
+                    }
+                );
+                flush!();
+                if !self.settings_state.dashboard_status.is_empty() {
+                    d.label(
+                        [x, y, w, 32],
+                        &self.settings_state.dashboard_status,
+                        14,
+                        0xffb491,
+                        false,
+                        false,
+                    );
+                    y += 36;
+                }
+            }
+            Category::Updates => {
+                self.settings_section(d, x, y, w, "Software update");
+                y += 36;
+                let current = format!("Fynvi {}", env!("CARGO_PKG_VERSION"));
+                let status = if self.settings_state.checking {
+                    "Checking GitHub for updates…".to_string()
+                } else if self.settings_state.update_status.is_empty() {
+                    "Check the official stable GitHub release.".into()
+                } else {
+                    self.settings_state.update_status.clone()
+                };
+                item!(
+                    &current,
+                    &status,
+                    Act::CheckUpdate,
+                    None,
+                    if self.settings_state.checking {
+                        "Checking…"
+                    } else {
+                        "Check now"
+                    }
+                );
+                if self.settings_state.update_available {
+                    item!(
+                        "New version available",
+                        "Open the official release page in your browser.",
+                        Act::ReleasePage,
+                        None,
+                        "View release"
+                    );
+                }
+                let folder = txt(&self.hub.config, "updates").to_string();
+                item!(
+                    "Trusted update folder",
+                    if folder.is_empty() {
+                        "Optional signed local release source (advanced)."
+                    } else {
+                        &folder
+                    },
+                    Act::EditSetting("updates"),
+                    None,
+                    "Configure"
+                );
+                flush!();
+                y += 10;
+                self.settings_section(d, x, y, w, "Installation & diagnostics");
+                y += 36;
+                item!(
+                    "Repair installation",
+                    "Reinstall missing playback and WebView2 components.",
+                    Act::Repair,
+                    None,
+                    "Instructions"
+                );
+                if self.settings_state.repair_help {
+                    flush!();
+                    d.panel([x, y, w, 76], surface(), 14);
+                    d.label([x+16,y+6,w-32,60],"Run the latest Fynvi installer again. Your settings and Jellyfin session are retained. Get the installer from the official release page.",15,DIM,false,false);
+                    y += 84;
+                    item!(
+                        "Official installer",
+                        "Download from the Fynvi GitHub releases page.",
+                        Act::ReleasePage,
+                        None,
+                        "Open"
+                    );
+                }
+                item!(
+                    "Export diagnostics",
+                    "Save local, privacy-safe event codes for support.",
+                    Act::Diagnostics,
+                    None,
+                    "Export"
+                );
+                item!(
+                    "Refresh library",
+                    "Reload the current page from Jellyfin.",
+                    Act::Reload,
+                    None,
+                    "Refresh"
+                );
+            }
+        }
+        flush!();
+        let _ = col;
+        RestoreDC(d.0, saved);
+        // Don't allow clipped controls to consume clicks in the fixed header.
+        let mut items = self.hits.split_off(start);
+        items.retain_mut(|(r, _)| {
+            let lower = (r[1] + r[3]).min(bottom);
+            r[1] = r[1].max(clip_top);
+            r[3] = (lower - r[1]).max(0);
+            r[3] > 0
+        });
+        self.hits.extend(items);
+        self.settings_state.limit = (y + self.settings_state.scroll - bottom).max(0);
+        if self.settings_state.scroll > self.settings_state.limit {
+            self.settings_state.scroll = self.settings_state.limit;
+            self.settings_state.motion.reset(self.settings_state.scroll);
+        }
+        self.settings_state.target = self
+            .settings_state
+            .target
+            .clamp(0, self.settings_state.limit);
+        if self.settings_state.limit > 0 {
+            let view = bottom - clip_top;
+            let thumb = (view * view / (view + self.settings_state.limit)).max(26);
+            let ty =
+                clip_top + (view - thumb) * self.settings_state.scroll / self.settings_state.limit;
+            d.panel([x + w + 6, clip_top, 4, view], border(), 4);
+            d.panel([x + w + 6, ty, 4, thumb], style::mix(surface(), FG, 40), 4);
+            self.settings_state.scroll_track = Some([x + w + 2, clip_top, 12, view]);
+        }
+    }
+    pub fn settings_drag(&mut self, y: i32) {
+        if let Some([_, top, _, height]) = self.settings_state.scroll_track {
+            let limit = self.settings_state.limit;
+            let thumb = (height * height / (height + limit)).max(26);
+            self.settings_state.scroll =
+                ((y - top - thumb / 2) * limit / (height - thumb).max(1)).clamp(0, limit);
+            self.settings_state.target = self.settings_state.scroll;
+            self.settings_state.motion.reset(self.settings_state.scroll);
+            self.key_focus = None;
+        }
+    }
+    unsafe fn settings_editor(&mut self, d: &Brush, x: i32, y: i32, w: i32) {
+        let (title,description,hint)=match self.hub.editing.as_str(){
+            "seerr"=>("Seerr server","Enter the root URL of your Seerr instance.","https://seerr.example.org"),
+            "discord"=>("Discord Rich Presence","Enter your Discord application ID. Leave blank to disable sharing.","Discord application ID"),
+            _=>("Trusted update folder","Enter an absolute folder path for publisher-signed releases. Leave blank to disable.","C:\\Fynvi\\Releases"),
+        };
+        self.settings_heading(d, x, y, w, title, description);
+        d.panel([x, y + 96, w, 190], surface(), 18);
+        d.label([x + 18, y + 106, w - 36, 27], hint, 14, DIM, false, false);
+        d.panel([x + 18, y + 140, w - 36, 48], border(), 12);
+        d.panel([x + 19, y + 141, w - 38, 46], PANEL, 10);
+        MoveWindow(self.edits[0], x + 30, y + 152, w - 60, 24, 1);
+        if IsWindowVisible(self.edits[0]) == 0 {
+            ShowWindow(self.edits[0], SW_SHOW);
+        }
+        self.button(
+            d,
+            [x + 18, y + 205, 120, 42],
+            "Save",
+            Act::EditDone(true),
+            true,
+        );
+        self.button(
+            d,
+            [x + 148, y + 205, 120, 42],
+            "Cancel",
+            Act::EditDone(false),
+            false,
+        );
+        d.label(
+            [x + 18, y + 253, w - 36, 26],
+            &self.status,
+            14,
+            0xffb491,
+            false,
+            false,
+        );
+    }
+    pub unsafe fn open_settings_dashboard(&mut self) {
+        if self.settings_state.dashboard_pending {
+            return;
+        }
+        if let Some(api) = self.api.clone() {
+            self.settings_state.dashboard_pending = true;
+            self.settings_state.dashboard_status.clear();
+            let serial = self.settings_state.serial;
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let permission = api.get("/Users/Me").and_then(|v| {
+                    v["Policy"]["IsAdministrator"]
+                        .as_bool()
+                        .ok_or("Could not verify administrator permission.".into())
+                });
+                let _ = tx.send(Msg::DashboardAccess(serial, permission));
+            });
+        }
+    }
+    pub unsafe fn settings_action(&mut self, act: &Act) -> bool {
+        if !self.hub.editing.is_empty() {
+            if let Act::EditDone(ok) = act {
+                self.status.clear();
+                self.hub_action(Act::EditDone(*ok));
+                if *ok && self.hub.editing.is_empty() {
+                    self.hub.fx.toast("Settings saved");
+                }
+            } else if matches!(act, Act::Back) {
+                self.hub_action(Act::EditDone(false));
+            }
+            return true;
+        }
+        match *act {
+            Act::SettingsPage(c) => {
+                self.settings_state.invalidate();
+                self.settings_state.dashboard_status.clear();
+                self.settings_state.select(c);
+                self.status.clear();
+            }
+            Act::Dashboard => self.open_settings_dashboard(),
+            Act::Accent(i) => {
+                self.hub.config["colour"] = json!(i);
+                style::apply(&self.hub.config);
+                self.hub.save();
+            }
+            Act::ConfigToggle(key) => {
+                self.hub.config[key] = json!(!self.hub.enabled(key));
+                self.hub.save();
+            }
+            Act::EditSetting(key) => {
+                self.settings_state.invalidate();
+                self.status.clear();
+                self.hub.editing = key.into();
+                let hint = match key {
+                    "seerr" => "https://seerr.example.org",
+                    "discord" => "Discord application ID",
+                    _ => "Absolute folder path",
+                };
+                SendMessageW(self.edits[0], 0x1501, 1, w(hint).as_ptr() as _);
+                SetWindowTextW(self.edits[0], w(txt(&self.hub.config, key)).as_ptr());
+                ShowWindow(self.edits[0], SW_SHOW);
+                SetFocus(self.edits[0]);
+                SendMessageW(self.edits[0], 0xb1, 0, -1);
+            }
+            Act::CheckUpdate => {
+                if !self.settings_state.checking {
+                    self.settings_state.checking = true;
+                    self.settings_state.update_available = false;
+                    let serial = self.settings_state.serial;
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let _ = tx.send(Msg::PublicUpdate(serial, update::public_status()));
+                    });
+                }
+            }
+            Act::ReleasePage => update::open_release(),
+            Act::Repair => {
+                self.settings_state.repair_help = !self.settings_state.repair_help;
+            }
+            Act::Diagnostics => match crate::diagnostics::export() {
+                Ok(path) => {
+                    self.hub.fx.toast("Diagnostics exported");
+                    let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                        None,
+                        windows::core::w!("open"),
+                        windows::core::PCWSTR(w(&path.to_string_lossy()).as_ptr()),
+                        windows::core::PCWSTR::null(),
+                        windows::core::PCWSTR::null(),
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                }
+                Err(_) => self.hub.fx.toast("Could not export diagnostics"),
+            },
+            _ => return false,
+        }
+        true
+    }
+    pub fn settings_update_result(&mut self, serial: u64, result: Res<(String, bool)>) {
+        if serial != self.settings_state.serial || !self.settings_state.checking {
+            return;
+        }
+        self.settings_state.checking = false;
+        match result {
+            Ok((tag, newer)) => {
+                self.settings_state.update_available = newer;
+                self.settings_state.update_status = if newer {
+                    format!("{tag} is available.")
+                } else {
+                    "You’re up to date.".into()
+                };
+            }
+            Err(_) => {
+                self.settings_state.update_status = "Unable to check GitHub. Try again.".into()
+            }
+        }
+    }
+    pub unsafe fn dashboard_result(&mut self, serial: u64, result: Res<bool>) {
+        if serial != self.settings_state.serial
+            || !self.settings_state.dashboard_pending
+            || !self.settings
+            || self.activity.open
+        {
+            return;
+        }
+        self.settings_state.dashboard_pending = false;
+        match result {
+            Ok(true) => {
+                if let Some(api) = &self.api {
+                    let parent = GetParent(self.edits[0]);
+                    let mut r = RECT::default();
+                    GetClientRect(parent, &mut r);
+                    self.preview.clear();
+                    self.hub.fx.inline.clear();
+                    self.hub.seerr = false;
+                    self.web_home = web::Web::open(
+                        parent,
+                        &activity::dashboard_url(&api.base),
+                        [0, 46, r.right, r.bottom - 46],
+                        false,
+                    );
+                    self.settings_state.dashboard_web = self.web_home.is_some();
+                    if !self.settings_state.dashboard_web {
+                        self.settings_state.dashboard_status =
+                            "WebView2 unavailable. Repair the installation.".into();
+                    }
+                }
+            }
+            Ok(false) => {
+                self.settings_state.dashboard_status =
+                    "Dashboard requires a Jellyfin administrator account.".into()
+            }
+            Err(_) => {
+                self.settings_state.dashboard_status =
+                    "Could not verify permissions. Check your connection and retry.".into()
+            }
+        }
+    }
+}

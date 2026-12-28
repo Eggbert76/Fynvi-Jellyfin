@@ -39,6 +39,9 @@ impl Gpu {
             &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: Handle(h),
                 pixelSize: pixel,
+                // The UI clock schedules submissions; don't block a second
+                // time in EndDraw waiting for a refresh. DWM composites them.
+                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                 ..Default::default()
             },
         )?;

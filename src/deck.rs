@@ -38,6 +38,7 @@ pub struct Deck {
     dock_rect: Box4,
     header: overlay::FloatingHeader,
     dock_controls: overlay::Pane,
+    dock_ui: overlay::DockUi,
     header_alpha: u8,
     series_title: String,
     episode_title: String,
@@ -113,6 +114,7 @@ impl Deck {
                 dock_rect: [0; 4],
                 header: Default::default(),
                 dock_controls: Default::default(),
+                dock_ui: Default::default(),
                 header_alpha: 255,
                 series_title: if txt(v, "SeriesName").is_empty() {
                     txt(v, "Name")
@@ -289,7 +291,8 @@ impl Deck {
         header_hidden
     }
     pub unsafe fn tick(&mut self) -> bool {
-        if self.docked {
+        if self.pip_active() {
+            self.tick_dock();
             return false;
         }
         let alpha = if self.controls.mini.is_some() {
@@ -561,6 +564,8 @@ impl Deck {
     unsafe fn mini(&mut self) {
         let h = GetParent(self.host);
         if let Some(p) = self.controls.mini.take() {
+            self.reset_pip();
+            self.motion();
             SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetWindowPlacement(h, &p);
             return;
@@ -582,6 +587,7 @@ impl Deck {
             return;
         }
         self.controls.mini = Some(p);
+        self.start_compact_overlay();
         ShowWindow(h, SW_RESTORE);
         SetWindowPos(
             h,

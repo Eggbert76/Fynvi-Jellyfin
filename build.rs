@@ -1,6 +1,7 @@
 use std::{fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut ico = vec![0, 0, 1, 0, 1, 0, 64, 64, 0, 0, 1, 0, 32, 0];
     for i in [
@@ -53,13 +54,21 @@ fn main() {
     )
     .unwrap();
     println!("cargo:rustc-link-arg=/MANIFEST:NO");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let numeric_version = format!(
+        "{},{},{},0",
+        std::env::var("CARGO_PKG_VERSION_MAJOR").unwrap(),
+        std::env::var("CARGO_PKG_VERSION_MINOR").unwrap(),
+        std::env::var("CARGO_PKG_VERSION_PATCH").unwrap()
+    );
     fs::write(
         out.join("fynvi.rc"),
-        r#"1 ICON "fynvi.ico"
+        format!(
+            r#"1 ICON "fynvi.ico"
 1 24 "glass.manifest"
 1 VERSIONINFO
-FILEVERSION 2,5,0,0
-PRODUCTVERSION 2,5,0,0
+FILEVERSION {numeric_version}
+PRODUCTVERSION {numeric_version}
 FILETYPE 1
 BEGIN
 BLOCK "StringFileInfo"
@@ -68,15 +77,16 @@ BLOCK "080904b0"
 BEGIN
 VALUE "ProductName", "Fynvi\0"
 VALUE "FileDescription", "Fynvi for Jellyfin\0"
-VALUE "FileVersion", "2.5.0\0"
-VALUE "ProductVersion", "2.5.0\0"
+VALUE "FileVersion", "{version}\0"
+VALUE "ProductVersion", "{version}\0"
 END
 END
 BLOCK "VarFileInfo"
 BEGIN
 VALUE "Translation", 0x809, 1200
 END
-END"#,
+END"#
+        ),
     )
     .unwrap();
     let mut paths: Vec<_> = fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin")

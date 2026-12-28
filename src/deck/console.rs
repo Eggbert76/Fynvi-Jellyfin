@@ -89,7 +89,7 @@ pub struct Console {
     pub level: i32,
     pub drag: u8,
     pub panel: Option<bool>,
-    muted: bool,
+    pub(super) muted: bool,
     aid: i64,
     sid: i64,
     cursor: usize,
@@ -627,6 +627,10 @@ impl Deck {
         ReleaseDC(o, out);
     }
     pub unsafe fn draw(&mut self, h: HWND, a: i32, b: i32) {
+        if self.controls.mini.is_some() {
+            self.draw_compact(h, a, b);
+            return;
+        }
         let floating = self.full.is_some() || self.controls.mini.is_some();
         if !floating {
             self.slide_phase = 1.;

@@ -18,6 +18,8 @@ pub fn event(code: &'static str) {
             | "load_cancelled"
             | "connection_failed"
             | "playback_failed"
+            | "preview_failed"
+            | "preview_timeout"
     ) {
         return;
     }
@@ -56,6 +58,8 @@ fn format_report(codes: &[&str], crash: bool) -> String {
                 | "load_cancelled"
                 | "connection_failed"
                 | "playback_failed"
+                | "preview_failed"
+                | "preview_timeout"
         ) {
             s.push_str(code);
             s.push('\n');

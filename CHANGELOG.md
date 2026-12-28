@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.7.2 - High-refresh scrolling
+
+- Scroll frames now use a monitor-aware high-resolution waitable timer, paced independently of network and playback polling. Missed frames are skipped, not queued, and the timer stops when scrolling settles.
+- Direct2D presentation no longer adds an extra refresh wait. The existing software rendering fallback is retained.
+- Artwork blits reuse a memory drawing context, and artwork/network updates coalesce into the next scroll frame instead of forcing an extra repaint.
+- Actual frame rates remain dependent on rendering cost and Windows composition. Older or unsupported systems use ordinary timers.
+
+## 2.7.1 - Responsive settings and fluid scrolling
+
+- Settings now uses the available window width instead of a centred 1280-pixel column. The fixed sidebar, responsive two-column groups and larger ultrawide controls adapt to the screen.
+- Replaced the short per-notch scroll easing with a time-based, subpixel critically damped motion model. Repeated wheel events preserve velocity, direction reversal discards the old travel, and Settings uses the same animation.
+- Increased animation timer responsiveness and reduced repeated GDI brush allocation and text measurement work.
+- Reduced motion and the smooth-scrolling switch still provide immediate scrolling.
+
+## 2.7.0 - Picture in picture
+
+- Redesigned the in-app video dock and always-on-top compact player with a translucent, auto-hiding control overlay and rounded dock corners.
+- Added distinct expand and close controls, play/pause, ten-second seek buttons, mute, title and episode information, and a draggable timeline with elapsed time.
+- Restoring the player preserves the same embedded playback window and stream. Clicking unused video space reveals controls instead of unexpectedly expanding.
+- Cached mini-player painting and reduced-motion support keep the overlay responsive without redrawing the whole library.
+
+## 2.6.2 - Spotlight refinement
+
+- Restored manual Home preview playback and replay controls, with explicit loading and retry states and a clear artwork fallback.
+- Added bounded first-frame loading, software decoding fallback and alternate episode selection when a preview fails.
+- Improved hero activation while partially scrolled, rotation behavior and antialiased Home controls; reduced hover glow rendering work.
+
+## 2.6.1 - Settings cleanup
+
+- Removed the redundant Dashboard shortcut and its navigation path from Server activity. The dedicated Settings sidebar entry remains, with administrator permission checking.
+- Server activity is now focused exclusively on playback sessions and refresh controls.
+
+## 2.6.0 - Refined Settings
+
+- Rebuilt Settings as a native, scrollable hub with dedicated Appearance, Playback, Integrations, Connection, and Updates & support pages.
+- Theme and accent options, playback switches, Seerr, Discord and trusted update folder are visible controls instead of nested Windows menus.
+- Server activity and Jellyfin Dashboard are separate direct destinations; Dashboard verifies administrator permissions before opening, without requiring the activity view.
+- Update checks display status and release links in Settings; repair guidance and diagnostic export are accessible from the same page.
+- Existing profiles, settings keys, and windowed/fullscreen playback behavior are preserved.
+
 ## 2.5.0 - Fynvi
 
 - Luma is now Fynvi, with a new wordmark, app icon, installer branding and updated docs.

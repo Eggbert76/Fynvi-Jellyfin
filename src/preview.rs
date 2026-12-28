@@ -14,6 +14,7 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
     pub sent: Arc<AtomicBool>,
     pub sample: Arc<AtomicBool>,
+    pub software: bool,
 }
 impl Job {
     pub fn stopped(&self) -> bool {
@@ -86,17 +87,23 @@ fn play(api: &Api, item: &Value, job: Job) {
                 api.user
             );
             if let Ok(data) = api.get(&path) {
-                if let Some(first) = data["Items"].as_array().and_then(|rows| {
-                    rows.iter()
+                if let Some(rows) = data["Items"].as_array() {
+                    let mut candidates: Vec<_> = rows
+                        .iter()
                         .filter(|ep| {
                             !txt(ep, "Id").is_empty()
                                 && !matches!(txt(ep, "LocationType"), "Virtual" | "Remote")
                                 && ep["IsMissing"] != true
                                 && ep["ParentIndexNumber"].as_i64() != Some(0)
                         })
-                        .min_by_key(|ep| (num(ep, "ParentIndexNumber"), num(ep, "IndexNumber")))
-                }) {
-                    attempt(txt(first, "Id"));
+                        .collect();
+                    candidates
+                        .sort_by_key(|ep| (num(ep, "ParentIndexNumber"), num(ep, "IndexNumber")));
+                    for ep in candidates.into_iter().take(3) {
+                        if attempt(txt(ep, "Id")) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -211,6 +218,7 @@ pub struct Preview {
     frame: Option<Frame>,
     scratch: Option<Frame>,
     start: Option<Instant>,
+    requested: Option<Instant>,
     end: Option<Instant>,
     opacity: u8,
     pub paused: bool,
@@ -294,7 +302,7 @@ impl Preview {
         self.clear();
         self.id = id;
         self.item = item;
-        self.available = true;
+        self.available = paused;
         self.paused = paused;
         if !paused {
             self.pending = true
@@ -314,6 +322,9 @@ impl Preview {
         } else {
             "Film clip"
         }
+    }
+    pub fn stopped(&self) -> bool {
+        self.paused && self.end.is_none() && !self.failed
     }
     pub unsafe fn paint(&self, dc: HDC, r: Box4) {
         if let Some(frame) = &self.frame {
@@ -356,9 +367,12 @@ impl Preview {
                 cancel: self.cancel.clone(),
                 sent: Default::default(),
                 sample: self.sample.clone(),
+                software: false,
             };
-            let api = api.clone();
+            let mut api = api.clone();
+            api.cancel = Some(job.cancel.clone());
             let item = self.item.clone();
+            self.requested = Some(Instant::now());
             thread::spawn(move || play(&api, &item, job));
             return true;
         }
@@ -395,6 +409,7 @@ impl Preview {
                     if self.frame.is_some() {
                         self.end = Some(Instant::now())
                     } else {
+                        crate::diagnostics::event("preview_failed");
                         self.failed = true;
                         self.available = true;
                         self.paused = true;
@@ -403,6 +418,18 @@ impl Preview {
                 }
                 _ => {}
             }
+        }
+        if self.frame.is_none()
+            && self.rx.is_some()
+            && self.requested.is_some_and(|t| t.elapsed().as_secs() >= 20)
+        {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.rx = None;
+            self.failed = true;
+            self.available = true;
+            self.paused = true;
+            crate::diagnostics::event("preview_timeout");
+            dirty = true;
         }
         if let Some(t) = self.start {
             let elapsed = t.elapsed().as_secs_f32();
@@ -436,6 +463,19 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_timeout_is_recoverable() {
+        let mut p = Preview::default();
+        p.select(&json!({"Id":"demo","Type":"Movie"}));
+        p.pending = false;
+        let (_tx, rx) = sync_channel(1);
+        p.rx = Some(rx);
+        p.requested = Some(Instant::now() - std::time::Duration::from_secs(21));
+        assert!(unsafe { p.tick(&Api::default()) });
+        assert!(p.failed && p.paused && p.ended() && p.cancel.load(Ordering::Relaxed));
+        p.toggle();
+        assert!(!p.failed && !p.paused && p.pending);
+    }
     #[test]
     fn ambient_colour_is_smoothed() {
         let mut preview = Preview::default();

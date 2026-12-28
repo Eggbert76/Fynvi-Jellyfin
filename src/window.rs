@@ -178,8 +178,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, p: usize, l: isize) -> isize {
         }
         WM_CTLCOLOREDIT => {
             SetTextColor(p as _, rgb(FG));
-            SetBkColor(p as _, rgb(PANEL));
-            SetDCBrushColor(p as _, rgb(PANEL));
+            SetBkColor(p as _, rgb(style::tone(PANEL)));
+            SetDCBrushColor(p as _, rgb(style::tone(PANEL)));
             GetStockObject(DC_BRUSH) as _
         }
         WM_ERASEBKGND => 1,
@@ -299,11 +299,14 @@ pub unsafe fn launch() {
         reels: Vec::new(),
         hero_cache: None,
         scroll_clock: None,
+        scroll_motion: Default::default(),
         prefs: session::prefs(),
         preview: Default::default(),
+        preview_manual: false,
         web_home: None,
         spotlight: None,
         settings: false,
+        settings_state: Default::default(),
         feature: 0,
         offsets: Default::default(),
         target: 0,
@@ -359,10 +362,12 @@ pub unsafe fn launch() {
     }
     let mut timer_ms = 10;
     SetTimer(h, 1, timer_ms, None);
+    let mut frames = frame_clock::FrameClock::new();
+    let mut frame_dirty = false;
 
     let mut m = MSG::default();
 
-    while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+    while frames.message(h, &mut m) {
         let mut guard = state.borrow_mut();
         if m.message == WM_TIMER && m.hwnd == h {
             let View { desktop, ui, .. } = &mut *guard;
@@ -482,8 +487,11 @@ pub unsafe fn launch() {
                         .is_some_and(|web| !web.tick([0, 46, rc.right, rc.bottom - 46]))
                 {
                     u.web_home = None;
-                    u.activity.dashboard = false;
-                    if u.activity.open {
+                    if u.settings_state.dashboard_web {
+                        u.settings_state.dashboard_web = false;
+                        u.settings_state.dashboard_status =
+                            "Unable to start Jellyfin Dashboard. Check the WebView2 runtime."
+                                .into();
                         u.hub.fx.toast("Unable to start Jellyfin dashboard.");
                     }
                     u.status = "Unable to start Jellyfin Web. Check the WebView2 runtime.".into();
@@ -491,6 +499,9 @@ pub unsafe fn launch() {
                 }
             }
             WM_APP if m.hwnd == h => {}
+            frame_clock::FRAME if m.hwnd == h => {
+                draw = IsIconic(h) == 0 && (u.animate() | std::mem::take(&mut frame_dirty));
+            }
             WM_TIMER if m.hwnd == h => {
                 draw = u.poll();
                 if IsIconic(h) == 0
@@ -499,7 +510,9 @@ pub unsafe fn launch() {
                     && u.hub.pending.is_none()
                     && u.hub.ctx.popup.is_none()
                 {
-                    draw |= u.animate();
+                    if !frames.active() {
+                        draw |= u.animate();
+                    }
                     if !u.scrolling() && u.deck.is_none() {
                         let inline =
                             u.hub.fx.hovered.clone().filter(|(_, t, _)| {
@@ -550,7 +563,7 @@ pub unsafe fn launch() {
             WM_MOUSEWHEEL if u.deck.as_ref().is_some_and(|d| !d.docked) => {
                 u.deck.as_mut().unwrap().wheel((m.wParam >> 16) as i16)
             }
-            WM_LBUTTONDOWN if u.deck.as_ref().is_some_and(|d| !d.docked) && m.hwnd == h => {
+            WM_LBUTTONDOWN if u.deck.as_ref().is_some_and(|d| !d.pip_active()) && m.hwnd == h => {
                 u.deck
                     .as_mut()
                     .unwrap()
@@ -579,7 +592,7 @@ pub unsafe fn launch() {
                 }
             }
             WM_MOUSEMOVE | WM_LBUTTONUP
-                if u.deck.as_ref().is_some_and(|d| !d.docked) && m.hwnd == h =>
+                if u.deck.as_ref().is_some_and(|d| !d.pip_active()) && m.hwnd == h =>
             {
                 let d = u.deck.as_mut().unwrap();
                 if m.message == WM_MOUSEMOVE {
@@ -598,25 +611,48 @@ pub unsafe fn launch() {
                 d.closing = true;
                 d.key(81);
             }
-            WM_LBUTTONUP
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE
                 if m.hwnd == h
                     && u.deck.as_ref().is_some_and(|d| {
-                        d.dock_contains((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32))
+                        d.dock_captured()
+                            || d.dock_contains((
+                                m.lParam as i16 as i32,
+                                (m.lParam >> 16) as i16 as i32,
+                            ))
                     }) =>
             {
-                u.deck
-                    .as_mut()
-                    .unwrap()
-                    .dock_click(m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+                let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
+                let d = u.deck.as_mut().unwrap();
+                match m.message {
+                    WM_LBUTTONDOWN => d.dock_press(pt),
+                    WM_LBUTTONUP => d.dock_click(pt.0, pt.1),
+                    _ => d.dock_point(pt),
+                }
+                draw = !d.pip_active();
+                if d.pip_active() {
+                    d.tick_dock();
+                }
+                SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
             }
-            WM_MOUSEMOVE
+            WM_LBUTTONDOWN
                 if m.hwnd == h
-                    && u.deck.as_ref().is_some_and(|d| {
-                        d.dock_contains((m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32))
+                    && u.settings
+                    && !u.activity.open
+                    && u.web_home.is_none()
+                    && u.settings_state.scroll_track.is_some_and(|r| {
+                        inside(r, (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32))
                     }) =>
             {
-                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
-                draw = false;
+                u.settings_state.dragging = true;
+                SetCapture(h);
+                u.settings_drag((m.lParam >> 16) as i16 as i32);
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if m.hwnd == h && u.settings_state.dragging => {
+                u.settings_drag((m.lParam >> 16) as i16 as i32);
+                if m.message == WM_LBUTTONUP || GetKeyState(1) >= 0 {
+                    u.settings_state.dragging = false;
+                    ReleaseCapture();
+                }
             }
             WM_MOUSEMOVE | WM_LBUTTONUP if m.hwnd == h => {
                 let pt = (m.lParam as i16 as i32, (m.lParam >> 16) as i16 as i32);
@@ -672,7 +708,7 @@ pub unsafe fn launch() {
                 34 | 39 => u.action(Act::ActivityPage(1)),
                 _ => draw = false,
             },
-            WM_MOUSEWHEEL if u.detail.is_none() && !u.settings => {
+            WM_MOUSEWHEEL if u.settings || u.detail.is_none() => {
                 draw = u.scroll_by(-((m.wParam >> 16) as i16 as i32) * 3 / 2);
             }
             WM_KEYDOWN
@@ -752,6 +788,20 @@ pub unsafe fn launch() {
         if IsWindow(h) != 0 {
             // Keep animations and playback responsive, but reduce idle wakeups.
             let ui = &guard.ui;
+            let moving = IsIconic(h) == 0
+                && ui.scrolling()
+                && ui.deck.as_ref().is_none_or(|d| d.docked)
+                && ui.hub.pending.is_none()
+                && ui.hub.ctx.popup.is_none();
+            frames.sync(h, moving);
+            // Network/artwork completions must not insert a second full
+            // paint between two animation slots. The next frame includes them.
+            if frames.active() && m.message == WM_TIMER && draw {
+                frame_dirty = true;
+                draw = false;
+            } else if !frames.active() && std::mem::take(&mut frame_dirty) {
+                draw = true;
+            }
             let fast = ui.deck.is_some()
                 || ui.scrolling()
                 || !ui.art_fades.is_empty()
@@ -761,8 +811,16 @@ pub unsafe fn launch() {
                 || ui.hub.fx.inline.selected();
             let desired = if IsIconic(h) != 0 {
                 100
+            } else if frames.active() {
+                // The frame clock owns scrolling; keep network and playback
+                // housekeeping separate from the monitor-driven animation.
+                if ui.deck.is_some() {
+                    10
+                } else {
+                    33
+                }
             } else if ui.scrolling() {
-                16
+                10 // Older Windows / unavailable high-resolution timer.
             } else if fast {
                 10
             } else if ui.busy {

@@ -197,12 +197,12 @@ fn mock(embedded: bool, fallback: bool) {
                             d.draw_docked(h, 990, 620);
                             assert_eq!(d.host, host);
                             assert_eq!(GetParent(d.host), h);
-                            d.dock_click(800, 590);
+                            d.test_dock_action(0);
                             assert!(!d.docked);
                             assert_eq!(d.host, host);
                             d.enter_dock();
                             d.draw_docked(h, 990, 620);
-                            d.dock_click(950, 590);
+                            d.test_dock_action(1);
                             stopped = true;
                         }
                         if frames == 2 {
@@ -340,6 +340,28 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         "Navigation seam"
     );
     assert!((GetPixel(mem, 1040, 551) & 255) < 15, "Bottom fade");
+    // Manual preview is always reachable, even when autoplay is disabled.
+    u.prefs[4] = false;
+    u.preview.clear();
+    u.render(&Brush(mem), 1440, 800);
+    assert!(u.spotlight.is_none());
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Trailer)));
+    u.action(Act::Trailer);
+    u.render(&Brush(mem), 1440, 800);
+    assert!(u.preview_manual && u.spotlight.is_some() && u.preview.selected());
+    u.action(Act::Trailer);
+    u.render(&Brush(mem), 1440, 800);
+    assert!(!u.preview_manual && u.spotlight.is_none());
+    // Returning to a nearly-top scroll position must start the hero again.
+    u.prefs[4] = true;
+    u.scroll = 45;
+    u.target = 45;
+    u.render(&Brush(mem), 1440, 800);
+    assert!(u.spotlight.is_some() && u.preview.selected());
+    u.scroll = 0;
+    u.target = 0;
+    u.preview.test_frame();
+    u.render(&Brush(mem), 1440, 800);
     let info_y = |ui: &Ui| {
         ui.hits
             .iter()
@@ -359,8 +381,9 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             break;
         }
         let before = u.scroll;
+        u.scroll_clock = Some(std::time::Instant::now() - std::time::Duration::from_millis(16));
         u.animate();
-        assert!(u.scroll >= 0 && u.scroll < before);
+        assert!(u.scroll >= 0 && u.scroll <= before);
     }
     assert_eq!(u.scroll, 0);
     u.prefs[3] = false;
@@ -540,6 +563,86 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         dump(mem, 936, 555, "settings");
     }
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ServerActivity)));
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+    for (category, _, _) in settings::Category::ALL {
+        u.action(Act::SettingsPage(category));
+        for (width, height) in [(936, 552), (1440, 800), (3440, 1440)] {
+            u.render(&Brush(mem), width, height);
+            assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+            assert!(u.hits.iter().all(|(r, _)| r[0] >= 0
+                && r[1] >= 0
+                && r[0] + r[2] <= width
+                && r[1] + r[3] <= height));
+            if width == 3440 && category == settings::Category::Appearance {
+                let left = u
+                    .hits
+                    .iter()
+                    .find(|(_, a)| matches!(a, Act::Back))
+                    .unwrap()
+                    .0[0];
+                assert!(left <= 64);
+                let cards: Vec<_> = u
+                    .hits
+                    .iter()
+                    .filter(|(_, a)| matches!(a, Act::Toggle(1) | Act::Toggle(2)))
+                    .collect();
+                assert_eq!(cards.len(), 2);
+                assert_eq!(cards[0].0[1], cards[1].0[1]);
+                assert!(cards[1].0[0] + cards[1].0[2] >= width - 100);
+            }
+            if std::env::var_os("LUMA_PREVIEW").is_some() && (width == 1440 || width == 3440) {
+                dump(
+                    mem,
+                    width,
+                    height,
+                    &format!("settings-{category:?}-{width}"),
+                );
+            }
+        }
+    }
+    u.action(Act::SettingsPage(settings::Category::Appearance));
+    u.render(&Brush(mem), 936, 552);
+    assert!(u.settings_state.limit > 0);
+    assert!(u.scroll_by(9999));
+    assert!(u.scrolling());
+    for _ in 0..60 {
+        if !u.scrolling() {
+            break;
+        }
+        u.settings_state.clock =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(16));
+        u.animate();
+    }
+    assert_eq!(u.settings_state.scroll, u.settings_state.limit);
+    u.render(&Brush(mem), 936, 552);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Reduce)));
+    u.action(Act::SettingsPage(settings::Category::Server));
+    u.settings_state.dashboard_pending = true;
+    let serial = u.settings_state.serial;
+    u.dashboard_result(serial, Ok(false));
+    assert!(u.web_home.is_none());
+    assert!(u.settings_state.dashboard_status.contains("administrator"));
+    u.action(Act::SettingsPage(settings::Category::Updates));
+    u.settings_state.checking = true;
+    let serial = u.settings_state.serial;
+    u.settings_update_result(serial.wrapping_sub(1), Ok(("v99.0.0".into(), true)));
+    assert!(u.settings_state.checking);
+    u.settings_update_result(serial, Ok(("v2.7.0".into(), true)));
+    assert!(u.settings_state.update_available);
+    u.render(&Brush(mem), 1440, 800);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ReleasePage)));
+    u.action(Act::SettingsPage(settings::Category::Integrations));
+    u.action(Act::EditSetting("discord"));
+    SetWindowTextW(u.edits[0], w("not a number").as_ptr());
+    u.action(Act::EditDone(true));
+    assert_eq!(u.hub.editing, "discord");
+    u.action(Act::EditDone(false));
+    assert!(u.settings && u.hub.editing.is_empty());
+    u.action(Act::SettingsPage(settings::Category::Playback));
+    let old_next = u.hub.enabled("next");
+    u.action(Act::ConfigToggle("next"));
+    assert_ne!(u.hub.enabled("next"), old_next);
+    u.action(Act::ConfigToggle("next"));
     u.action(Act::Back);
     assert!(!u.settings);
     u.activity.open = true;
@@ -557,7 +660,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     });
     for (width, height) in [(936, 555), (1440, 800), (3440, 1440)] {
         u.render(&Brush(mem), width, height);
-        assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
+        assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));
         assert!(u
             .hits
             .iter()
@@ -566,6 +669,8 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             dump(mem, width, height, "activity");
         }
     }
+    u.action(Act::Dashboard);
+    assert!(u.activity.open && u.web_home.is_none());
     u.activity.snapshot.as_mut().unwrap().admin = false;
     u.render(&Brush(mem), 936, 555);
     assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Dashboard)));

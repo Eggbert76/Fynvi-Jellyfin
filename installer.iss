@@ -1,16 +1,16 @@
-; Fynvi 2.5.0 - traditional, machine-wide Windows setup.
+; Fynvi 2.7.2 - traditional, machine-wide Windows setup.
 ; Runtime files are downloaded from their publishers during setup and never
 ; bundled/rehosted by Fynvi. Their digests match runtime.ps1.
-#define AppVersion "2.5.0"
+#define AppVersion "2.7.2"
 
 [Setup]
 AppId={{BEE54591-E0D5-4A2B-B094-F34BBBAC342C}
 AppName=Fynvi
 AppVersion={#AppVersion}
 AppPublisher=Fynvi
-AppPublisherURL=https://github.com/Eggbert76/Luma-Jellyfin
-AppSupportURL=https://github.com/Eggbert76/Luma-Jellyfin/issues
-AppUpdatesURL=https://github.com/Eggbert76/Luma-Jellyfin/releases/latest
+AppPublisherURL=https://github.com/Eggbert76/Fynvi-Jellyfin
+AppSupportURL=https://github.com/Eggbert76/Fynvi-Jellyfin/issues
+AppUpdatesURL=https://github.com/Eggbert76/Fynvi-Jellyfin/releases/latest
 DefaultDirName={autopf}\Fynvi
 DefaultGroupName=Fynvi
 UsePreviousGroup=no

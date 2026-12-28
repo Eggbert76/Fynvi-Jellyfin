@@ -33,10 +33,12 @@ fn num(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
 mod paint;
+mod settings;
 mod style;
 use paint::*;
 mod ui;
 use ui::*;
+mod frame_clock;
 mod runtime;
 mod update;
 mod window;

@@ -7,6 +7,7 @@ pub(super) struct Pane {
     window: HWND,
     surface: Option<window::Surface>,
     layered: bool,
+    fallback: bool,
     rect: Box4,
 }
 impl Drop for Pane {
@@ -37,6 +38,20 @@ impl Pane {
             return;
         }
         paint(&Brush(surface.dc));
+        GdiFlush();
+        // Preserve fully opaque ink over a light, transparent scrim. The
+        // RGB pixels were drawn over black, so they are already premultiplied.
+        if !self.fallback {
+            for yy in 0..b {
+                let edge = ((yy - b / 2).abs() as f32 / (b / 2).max(1) as f32).min(1.);
+                let shade = (92. + 90. * edge * edge) as u32;
+                for pixel in surface.row(yy, a) {
+                    let rgb = *pixel & 0xffffff;
+                    let ink = ((rgb >> 16) & 255).max((rgb >> 8) & 255).max(rgb & 255);
+                    *pixel = (shade.max(ink) << 24) | rgb;
+                }
+            }
+        }
         if self.window.is_null() {
             let name = w("FynviPlaybackPane");
             let inst = GetModuleHandleW(null());
@@ -77,10 +92,6 @@ impl Pane {
                 }
                 self.rect = rect;
             }
-            if self.layered && SetLayeredWindowAttributes(self.window, 0, alpha, LWA_ALPHA) == 0 {
-                self.layered = false;
-                SetWindowLongW(self.window, GWL_EXSTYLE, WS_EX_NOACTIVATE as i32);
-            }
             SetWindowPos(
                 self.window,
                 HWND_TOP,
@@ -90,9 +101,43 @@ impl Pane {
                 b,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            let out = GetDC(self.window);
-            BitBlt(out, 0, 0, a, b, surface.dc, 0, 0, SRCCOPY);
-            ReleaseDC(self.window, out);
+            if self.layered && !self.fallback {
+                let size = SIZE { cx: a, cy: b };
+                let src = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: alpha,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                if UpdateLayeredWindow(
+                    self.window,
+                    dc,
+                    null(),
+                    &size,
+                    surface.dc,
+                    &src,
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                ) == 0
+                {
+                    self.fallback = true;
+                }
+            }
+            if self.fallback || !self.layered {
+                if self.layered {
+                    SetLayeredWindowAttributes(
+                        self.window,
+                        0,
+                        (alpha as u32 * 205 / 255) as u8,
+                        LWA_ALPHA,
+                    );
+                }
+                let out = GetDC(self.window);
+                BitBlt(out, 0, 0, a, b, surface.dc, 0, 0, SRCCOPY);
+                ReleaseDC(self.window, out);
+            }
         }
         ReleaseDC(parent, dc);
     }
@@ -341,9 +386,75 @@ fn header_transparency() {
     }
 }
 fn dock_geometry(a: i32, b: i32) -> Box4 {
-    let width = (a * 32 / 100).clamp(300, 440).min(a - 32).max(1);
-    let height = (width * 9 / 16 + 52).min(b - 100).max(53);
+    let width = (a * 32 / 100)
+        .clamp(320, 480)
+        .min(a - 36)
+        .min((b - 110).max(1) * 16 / 9)
+        .max(1);
+    let height = (width * 9 / 16).max(1);
     [a - width - 18, b - height - 18, width, height]
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DockAction {
+    Expand,
+    Close,
+    Back,
+    Play,
+    Forward,
+    Mute,
+    Seek,
+}
+struct DockLayout {
+    buttons: [(Box4, DockAction); 6],
+    seek: Box4,
+}
+impl DockLayout {
+    fn new(w: i32, h: i32) -> Self {
+        let center = w / 2;
+        let y = h / 2;
+        Self {
+            buttons: [
+                ([w - 92, 8, 38, 38], DockAction::Expand),
+                ([w - 48, 8, 38, 38], DockAction::Close),
+                ([center - 94, y - 22, 44, 44], DockAction::Back),
+                ([center - 27, y - 27, 54, 54], DockAction::Play),
+                ([center + 50, y - 22, 44, 44], DockAction::Forward),
+                ([10, h - 51, 32, 28], DockAction::Mute),
+            ],
+            seek: [14, h - 21, w - 28, 17],
+        }
+    }
+    fn hit(&self, pt: (i32, i32)) -> Option<DockAction> {
+        if inside(self.seek, pt) {
+            Some(DockAction::Seek)
+        } else {
+            self.buttons
+                .iter()
+                .find(|(r, _)| inside(*r, pt))
+                .map(|(_, a)| *a)
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct DockUi {
+    last_move: Option<std::time::Instant>,
+    pointer: Option<(i32, i32)>,
+    pressed: Option<DockAction>,
+    pressing: bool,
+    seek_x: Option<i32>,
+    visual: Option<DockVisual>,
+}
+#[derive(PartialEq, Eq)]
+struct DockVisual {
+    rect: Box4,
+    alpha: u8,
+    hot: Option<DockAction>,
+    paused: bool,
+    muted: bool,
+    ready: bool,
+    second: i64,
+    duration: i64,
+    seek_x: Option<i32>,
 }
 impl Deck {
     pub unsafe fn enter_dock(&mut self) {
@@ -365,6 +476,10 @@ impl Deck {
                 ShowWindow(h, SW_HIDE);
             }
         }
+        self.dock_ui = DockUi {
+            last_move: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
         window::frame_mode(GetParent(self.host), true);
         SetFocus(GetParent(self.host));
         self.video_size = (0, 0);
@@ -375,6 +490,11 @@ impl Deck {
         }
         self.docked = false;
         self.dock_controls.hide();
+        if self.dock_ui.pressing && GetCapture() == GetParent(self.host) {
+            ReleaseCapture();
+        }
+        self.dock_ui = Default::default();
+        SetWindowRgn(self.host, null_mut(), 0);
         self.dock_rect = [0; 4];
         self.video_size = (0, 0);
         self.slide_phase = 1.;
@@ -384,21 +504,125 @@ impl Deck {
         window::frame_mode(GetParent(self.host), false);
         SetFocus(GetParent(self.host));
     }
-    pub fn dock_contains(&self, p: (i32, i32)) -> bool {
-        self.docked && inside(self.dock_rect, p)
+    pub fn pip_active(&self) -> bool {
+        self.docked || self.controls.mini.is_some()
     }
-    pub unsafe fn dock_click(&mut self, x: i32, y: i32) {
-        let [l, t, a, b] = self.dock_rect;
-        if y < t + b - 52 || x < l + a - 52 && x >= l + 52 {
-            self.leave_dock();
-        } else if x >= l + a - 52 {
-            self.key(81);
-        } else {
-            self.key(32);
+    pub(super) unsafe fn reset_pip(&mut self) {
+        self.dock_controls.hide();
+        if self.dock_ui.pressing && GetCapture() == GetParent(self.host) {
+            ReleaseCapture();
+        }
+        self.dock_ui = Default::default();
+        SetWindowRgn(self.host, null_mut(), 0);
+        self.dock_rect = [0; 4];
+        self.video_size = (0, 0);
+    }
+    pub(super) unsafe fn start_compact_overlay(&mut self) {
+        self.reset_pip();
+        self.console.panel = None;
+        self.controls.last_click = None;
+        self.header.hide();
+        for h in [self.console.glass, self.console.overlay, self.pause.layer] {
+            if !h.is_null() {
+                ShowWindow(h, SW_HIDE);
+            }
+        }
+        self.dock_ui.last_move = Some(std::time::Instant::now());
+    }
+    pub(super) unsafe fn draw_compact(&mut self, parent: HWND, w: i32, h: i32) {
+        self.place_pip(parent, [0, 0, w, h]);
+    }
+    pub fn dock_contains(&self, p: (i32, i32)) -> bool {
+        self.pip_active() && inside(self.dock_rect, p)
+    }
+    pub fn dock_captured(&self) -> bool {
+        self.pip_active() && self.dock_ui.pressing
+    }
+    fn dock_local(&self, p: (i32, i32)) -> (i32, i32) {
+        (p.0 - self.dock_rect[0], p.1 - self.dock_rect[1])
+    }
+    pub unsafe fn dock_point(&mut self, p: (i32, i32)) {
+        let local = self.dock_local(p);
+        if self.dock_ui.pointer != Some(local) {
+            self.dock_ui.last_move = Some(std::time::Instant::now());
+        }
+        self.dock_ui.pointer = Some(local);
+        if self.dock_ui.pressed == Some(DockAction::Seek) {
+            self.dock_ui.seek_x = Some(local.0);
         }
     }
+    pub unsafe fn dock_press(&mut self, p: (i32, i32)) {
+        let visible = self.dock_ui.visual.as_ref().is_some_and(|v| v.alpha > 32);
+        self.dock_point(p);
+        self.dock_ui.pressing = true;
+        SetCapture(GetParent(self.host));
+        if visible {
+            let layout = DockLayout::new(self.dock_rect[2], self.dock_rect[3]);
+            self.dock_ui.pressed = layout.hit(self.dock_local(p));
+
+            if self.dock_ui.pressed == Some(DockAction::Seek) {
+                self.dock_ui.seek_x = Some(self.dock_local(p).0);
+            }
+        }
+    }
+    pub unsafe fn dock_click(&mut self, x: i32, y: i32) {
+        let p = self.dock_local((x, y));
+        let layout = DockLayout::new(self.dock_rect[2], self.dock_rect[3]);
+        let armed = self.dock_ui.pressed.take();
+        self.dock_ui.pressing = false;
+        self.dock_ui.seek_x = None;
+        if GetCapture() == GetParent(self.host) {
+            ReleaseCapture();
+        }
+        self.dock_point((x, y));
+        self.dock_ui.last_move = Some(std::time::Instant::now());
+        if armed == Some(DockAction::Seek) && self.duration > 0 && self.ready {
+            let f = ((p.0 - layout.seek[0]) as f64 / layout.seek[2].max(1) as f64).clamp(0., 1.);
+            let _ = self
+                .tx
+                .send(format!("seek {} absolute", f * self.duration as f64 / 1e7));
+        } else if armed == layout.hit(p) {
+            match armed {
+                Some(DockAction::Expand) => {
+                    if self.docked {
+                        self.leave_dock();
+                    } else {
+                        self.mini();
+                    }
+                }
+                Some(DockAction::Close) => self.key(81),
+                Some(DockAction::Play) => self.key(32),
+                Some(DockAction::Back) => self.key(37),
+                Some(DockAction::Forward) => self.key(39),
+                Some(DockAction::Mute) => self.key(77),
+                _ => {}
+            }
+        }
+    }
+    pub unsafe fn tick_dock(&mut self) {
+        let parent = GetParent(self.host);
+        if IsIconic(parent) != 0 {
+            return;
+        }
+        let mut pt = POINT::default();
+        if self.dock_captured() && GetCapture() != parent {
+            self.dock_ui.pressed = None;
+            self.dock_ui.pressing = false;
+            self.dock_ui.seek_x = None;
+        }
+        if GetCursorPos(&mut pt) != 0 && ScreenToClient(parent, &mut pt) != 0 {
+            if self.dock_contains((pt.x, pt.y)) || self.dock_captured() {
+                self.dock_point((pt.x, pt.y));
+            } else {
+                self.dock_ui.pointer = None;
+            }
+        }
+        self.paint_dock(parent);
+    }
     pub unsafe fn draw_docked(&mut self, parent: HWND, a: i32, b: i32) {
-        let r = dock_geometry(a, b);
+        self.place_pip(parent, dock_geometry(a, b));
+    }
+    unsafe fn place_pip(&mut self, parent: HWND, r: Box4) {
         if self.dock_rect != r || self.video_size == (0, 0) {
             let [x, y, w, h] = r;
             SetWindowPos(
@@ -407,30 +631,157 @@ impl Deck {
                 x,
                 y,
                 w,
-                h - 52,
+                h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+            if self.docked {
+                let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, 18, 18);
+                if SetWindowRgn(self.host, region, 1) == 0 {
+                    DeleteObject(region);
+                }
+            }
             self.dock_rect = r;
-            self.video_size = (w, h - 52);
+            self.video_size = (w, h);
+            self.dock_ui.visual = None;
         }
-        let [x, y, w, h] = r;
-        let title = self.series_title.clone();
-        let paused = self.paused;
-        self.dock_controls
-            .draw(parent, [x, y + h - 52, w, 52], 255, |d| {
-                d.panel([0, 0, w, 52], style::palette().2, 0);
-                d.glyph([4, 2, 44, 48], if paused { 0xe768 } else { 0xe769 }, 19, FG);
-                d.label([52, 3, w - 104, 22], &title, 14, FG, true, false);
+        self.paint_dock(parent);
+    }
+    unsafe fn paint_dock(&mut self, parent: HWND) {
+        let [_, _, w, h] = self.dock_rect;
+        if w < 180 || h < 100 {
+            self.dock_controls.hide();
+            return;
+        }
+        let elapsed = self
+            .dock_ui
+            .last_move
+            .map_or(99., |t| t.elapsed().as_secs_f32());
+        let alpha = if self.paused || !self.ready || self.dock_captured() {
+            255
+        } else if style::reduced() {
+            if elapsed < 2.2 {
+                255
+            } else {
+                0
+            }
+        } else {
+            ((1. - ((elapsed - 2.0) / 0.28).clamp(0., 1.)) * 255.) as u8
+        };
+        if alpha == 0 {
+            if self.dock_ui.visual.take().is_some() {
+                self.dock_controls.hide();
+            }
+            return;
+        }
+        let layout = DockLayout::new(w, h);
+        let hot = self.dock_ui.pointer.and_then(|p| layout.hit(p));
+        let visual = DockVisual {
+            rect: self.dock_rect,
+            alpha,
+            hot,
+            paused: self.paused,
+            muted: self.console.muted,
+            ready: self.ready,
+            second: self.pos / 10_000_000,
+            duration: self.duration,
+            seek_x: self.dock_ui.seek_x,
+        };
+        if self.dock_ui.visual.as_ref() == Some(&visual) {
+            return;
+        }
+        let mut pane = std::mem::take(&mut self.dock_controls);
+        pane.draw(parent, self.dock_rect, alpha, |d| {
+            PatBlt(d.0, 0, 0, w, h, BLACKNESS);
+            d.label(
+                [13, 8, w - 108, 22],
+                &self.series_title,
+                15,
+                0xffffff,
+                true,
+                false,
+            );
+            if !self.episode_title.is_empty() {
                 d.label(
-                    [52, 25, w - 104, 22],
-                    "Return to video",
-                    13,
-                    accent(),
-                    true,
+                    [13, 30, w - 108, 17],
+                    &self.episode_title,
+                    12,
+                    0xd5dce7,
+                    false,
                     false,
                 );
-                d.glyph([w - 48, 2, 44, 48], 0xe711, 17, FG);
-            });
+            }
+            for (r, action) in layout.buttons {
+                let hovered = hot == Some(action);
+                match action {
+                    DockAction::Expand | DockAction::Close => {
+                        d.soft_panel(r, if hovered { 0xff465366 } else { 0xff28313d }, 38);
+                        d.glyph(
+                            r,
+                            if action == DockAction::Close {
+                                0xe711
+                            } else {
+                                0xe8a7
+                            },
+                            17,
+                            0xffffff,
+                        );
+                    }
+                    DockAction::Back => self.button(d, r, 37, hovered, false),
+                    DockAction::Play => self.button(d, r, 32, hovered, false),
+                    DockAction::Forward => self.button(d, r, 39, hovered, false),
+                    DockAction::Mute => self.button(d, r, 77, hovered, self.console.muted),
+                    _ => {}
+                }
+            }
+            if let Some(action) = hot {
+                let hint = match action {
+                    DockAction::Expand => "Return to video",
+                    DockAction::Close => "Close player",
+                    DockAction::Back => "Back 10 seconds",
+                    DockAction::Play if self.paused => "Play",
+                    DockAction::Play => "Pause",
+                    DockAction::Forward => "Forward 10 seconds",
+                    DockAction::Mute if self.console.muted => "Unmute",
+                    DockAction::Mute => "Mute",
+                    DockAction::Seek => "Seek",
+                };
+                d.label([0, h / 2 + 29, w, 15], hint, 11, 0xffffff, true, true);
+            }
+            let pos = visual
+                .seek_x
+                .map(|x| {
+                    let f =
+                        ((x - layout.seek[0]) as f64 / layout.seek[2].max(1) as f64).clamp(0., 1.);
+                    (self.duration as f64 * f) as i64
+                })
+                .unwrap_or(self.pos)
+                .max(0);
+            let label = if !self.ready {
+                "Loading video…".to_owned()
+            } else {
+                format!("{} / {}", clock(pos), clock(self.duration.max(0)))
+            };
+            d.label([48, h - 49, w - 62, 25], &label, 12, 0xffffff, true, false);
+            let [x, y, span, _] = layout.seek;
+            let r = [x, y + 6, span, 4];
+            d.soft_panel(r, 0xff637080, 4);
+            if self.duration > 0 {
+                let filled = ((pos as f64 / self.duration as f64).clamp(0., 1.) * span as f64)
+                    .round() as i32;
+                d.soft_panel([x, y + 6, filled, 4], 0xff000000 | accent(), 4);
+                d.soft_panel([x + filled - 4, y + 3, 9, 10], 0xffffffff, 9);
+            }
+        });
+        self.dock_controls = pane;
+        self.dock_ui.visual = Some(visual);
+    }
+    #[cfg(test)]
+    pub(crate) unsafe fn test_dock_action(&mut self, index: usize) {
+        let [x, y, w, h] = self.dock_rect;
+        let r = DockLayout::new(w, h).buttons[index].0;
+        let p = (x + r[0] + r[2] / 2, y + r[1] + r[3] / 2);
+        self.dock_press(p);
+        self.dock_click(p.0, p.1);
     }
     #[cfg(test)]
     pub(crate) fn header_layer_state(&self) -> (bool, bool) {
@@ -458,6 +809,89 @@ fn dock_layout() {
     for (a, b) in [(952, 598), (1440, 800), (3440, 1440)] {
         let [x, y, w, h] = dock_geometry(a, b);
         assert!(x >= 0 && y >= 78 && x + w <= a && y + h <= b);
-        assert!(w >= 300 && h > 52);
+        assert!(w >= 300 && h == w * 9 / 16);
+        let l = DockLayout::new(w, h);
+        for (r, action) in l.buttons {
+            assert_eq!(l.hit((r[0] + r[2] / 2, r[1] + r[3] / 2)), Some(action));
+        }
+        assert_eq!(l.hit((w / 2, h - 12)), Some(DockAction::Seek));
+        assert_eq!(l.hit((3, h / 2)), None);
+    }
+}
+
+#[test]
+fn dock_commands() {
+    unsafe {
+        let parent = CreateWindowExW(
+            0,
+            w("STATIC").as_ptr(),
+            null(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            0,
+            0,
+            1000,
+            650,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!parent.is_null());
+        let (tx, _rx) = channel();
+        let (mut deck, port) = Deck::open(
+            parent,
+            &json!({"Name":"Synthetic test","RunTimeTicks":1200000000u64}),
+            0,
+            tx,
+        )
+        .unwrap();
+        let host = deck.host;
+        deck.enter_dock();
+        deck.ready = true;
+        deck.duration = 1200000000;
+        deck.draw_docked(parent, 990, 620);
+        for (index, expected) in [
+            (2, "seek -10"),
+            (3, "cycle pause"),
+            (4, "seek 10"),
+            (5, "cycle mute"),
+        ] {
+            deck.test_dock_action(index);
+            assert_eq!(port.commands.try_recv().unwrap(), expected);
+            assert!(deck.docked);
+        }
+        let [x, y, width, height] = deck.dock_rect;
+        deck.dock_press((x + width / 2, y + height - 12));
+        deck.dock_click(x + width / 2, y + height - 12);
+        let cmd = port.commands.try_recv().unwrap();
+        assert!(
+            cmd.starts_with("seek 60") && cmd.ends_with(" absolute"),
+            "{cmd}"
+        );
+        deck.dock_press((x + 3, y + height / 2));
+        deck.dock_click(x + 3, y + height / 2);
+        assert!(deck.docked && port.commands.try_recv().is_err());
+        deck.dock_ui.last_move =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(4));
+        deck.paint_dock(parent);
+        assert!(deck.dock_ui.visual.is_none());
+        deck.dock_press((x + width - 30, y + 24));
+        deck.dock_click(x + width - 30, y + 24);
+        assert!(port.commands.try_recv().is_err());
+        deck.paint_dock(parent);
+        assert!(deck.dock_ui.visual.is_some());
+        deck.test_dock_action(0);
+        assert!(!deck.docked && deck.host == host);
+        deck.key(80);
+        assert!(deck.pip_active());
+        deck.draw(parent, 512, 288);
+        deck.test_dock_action(0);
+        assert!(!deck.pip_active() && deck.host == host);
+        deck.enter_dock();
+        deck.draw_docked(parent, 990, 620);
+        deck.test_dock_action(1);
+        assert_eq!(port.commands.try_recv().unwrap(), "stop");
+        deck.finish();
+        DestroyWindow(parent);
     }
 }
