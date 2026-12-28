@@ -913,6 +913,9 @@ impl Ui {
         }
         match *act {
             Act::SettingsPage(c) => {
+                if c != self.settings_state.category && !style::reduced() {
+                    self.hub.fx.transition = Some(std::time::Instant::now());
+                }
                 self.settings_state.invalidate();
                 self.settings_state.dashboard_status.clear();
                 self.settings_state.select(c);

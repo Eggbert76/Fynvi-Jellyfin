@@ -808,7 +808,9 @@ pub unsafe fn launch() {
             // Keep animations and playback responsive, but reduce idle wakeups.
             let ui = &guard.ui;
             let moving = IsIconic(h) == 0
-                && ui.scrolling()
+                && (ui.scrolling()
+                    || ui.hub.fx.tab_motion.is_some()
+                    || ui.hub.fx.transition.is_some())
                 && ui.deck.as_ref().is_none_or(|d| d.docked)
                 && ui.hub.pending.is_none()
                 && ui.hub.ctx.popup.is_none();

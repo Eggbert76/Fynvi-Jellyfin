@@ -51,6 +51,7 @@ pub struct Effects {
     pub notice: Option<(String, Instant)>,
     pub startup: Option<Instant>,
     pub transition: Option<Instant>,
+    pub tab_motion: Option<(Instant, usize, usize)>,
     pub pulse: Option<Instant>,
     pub hovered: Option<(Value, Instant, Box4)>,
     pub inline: preview::Preview,
@@ -64,9 +65,15 @@ impl Effects {
     }
     pub fn tick(&mut self, busy: bool) -> bool {
         let mut changed = false;
+        if let Some((stamp, _, _)) = self.tab_motion {
+            changed = true;
+            if reduced() || stamp.elapsed().as_millis() >= 210 {
+                self.tab_motion = None;
+            }
+        }
         for (time, duration) in [
             (&mut self.startup, 680),
-            (&mut self.transition, 300),
+            (&mut self.transition, 210),
             (&mut self.logo, 650),
         ] {
             if time.is_some() {
@@ -92,9 +99,9 @@ impl Effects {
         changed
     }
     pub unsafe fn finish(&self, d: &Brush, w: i32, h: i32) {
-        if let Some(t) = self.transition {
-            let v = (1. - t.elapsed().as_secs_f32() / 0.30).clamp(0., 1.);
-            let c = ((v * v * 185.) as u32) << 24 | palette().1;
+        if let Some(t) = self.transition.filter(|_| !reduced()) {
+            let v = (1. - t.elapsed().as_secs_f32() / 0.21).clamp(0., 1.);
+            let c = ((v * v * (3. - 2. * v) * 158.) as u32) << 24 | palette().1;
             d.wash([0, 78, w, h - 78], c, c, true);
         }
         if let Some((s, t)) = &self.notice {

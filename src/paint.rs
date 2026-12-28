@@ -156,7 +156,7 @@ impl Brush {
         let mut path = null_mut();
         let mut brush = null_mut();
         if gp::GdipCreateFromHDC(self.0, &mut g) != 0 {
-            self.panel([x, y, w, h], argb & 0xffffff, corner);
+            self.panel([x, y, w, h], argb & 0xffffff, 0);
             return;
         }
         gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias8x8);
@@ -194,6 +194,10 @@ impl Brush {
                 argb: 0xff000000 | style::tone(c),
                 radius: r.clamp(0, a.min(b)) as f32 / 2.,
             });
+            return;
+        }
+        if r > 1 && a > 1 && b > 1 {
+            self.soft_panel([x, y, a, b], 0xff000000 | style::tone(c), r);
             return;
         }
         let brush = GetStockObject(DC_BRUSH) as HBRUSH;

@@ -262,6 +262,15 @@ impl Ui {
         };
         SetFocus(self.edits[1]);
     }
+    fn tab_index(page: &Page) -> Option<usize> {
+        match page {
+            Page::Home => Some(0),
+            Page::Browse(n, ..) => ["Home", "Movies", "Series", "Favourites"]
+                .iter()
+                .position(|v| *v == n),
+            Page::Series(..) => Some(2),
+        }
+    }
     fn fetch(&mut self) {
         let Some(mut api) = self.api.clone() else {
             return;
@@ -576,6 +585,9 @@ impl Ui {
             return;
         }
         if self.settings && matches!(act, Act::Back) {
+            if !style::reduced() {
+                self.hub.fx.transition = Some(std::time::Instant::now());
+            }
             self.settings = false;
             self.settings_state.invalidate();
             return;
@@ -693,6 +705,9 @@ impl Ui {
                 session::store(self.prefs);
             }
             Act::Settings => {
+                if !style::reduced() {
+                    self.hub.fx.transition = Some(std::time::Instant::now());
+                }
                 self.settings = !self.settings;
                 self.settings_state.invalidate();
                 self.settings_state.select(settings::Category::Appearance);
@@ -767,6 +782,15 @@ impl Ui {
                 });
             }
             Act::Go(page) => {
+                if !style::reduced() {
+                    self.hub.fx.tab_motion = self
+                        .stack
+                        .last()
+                        .and_then(|(old, _)| Self::tab_index(old))
+                        .zip(Self::tab_index(&page))
+                        .filter(|(a, b)| a != b)
+                        .map(|(a, b)| (std::time::Instant::now(), a, b));
+                }
                 if let Some(last) = self.stack.last_mut() {
                     last.1 = self.scroll
                 }
@@ -1031,6 +1055,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.status.clear();
                     match result {
                         Ok(rows) => {
+                            if !style::reduced() && !self.settings && self.deck.is_none() {
+                                self.hub.fx.transition = Some(std::time::Instant::now());
+                            }
                             self.sections = rows;
                             if matches!(self.stack.last(), Some((Page::Home, _))) {
                                 let api = self.api.clone().unwrap();
@@ -1987,7 +2014,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             brand + 145
         };
-        style::frost(d, [left - 4, 17, navwidth + 16, 42], 42);
         for (i, (name, act)) in [
             ("Home", Act::Go(Page::Home)),
             ("Movies", browse("Movies", "Movie")),
@@ -2015,10 +2041,19 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     && self.detail.is_none());
             let hot = inside(r, self.mouse);
             if active {
-                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x31000000 | FG, 30);
-                d.soft_panel([x + r[2] / 2 - 8, 53, 16, 2], 0xff000000 | accent(), 2);
-            } else if hot {
-                d.soft_panel([x + 3, 20, r[2] - 6, 36], 0x16000000 | FG, 30);
+                let mut center = x + r[2] / 2;
+                if let Some((stamp, from, _)) = self
+                    .hub
+                    .fx
+                    .tab_motion
+                    .filter(|(_, _, to)| *to == i && !style::reduced())
+                {
+                    let t = (stamp.elapsed().as_secs_f32() / 0.21).min(1.);
+                    let old = left + from as i32 * w + w / 2 + if from == 3 { 4 } else { 0 };
+
+                    center += ((old - center) as f32 * (1. - t).powi(3)).round() as i32;
+                }
+                d.soft_panel([center - 10, 53, 20, 3], 0xff000000 | accent(), 3);
             }
             d.label(
                 r,

@@ -94,18 +94,37 @@ pub(crate) unsafe fn gradient(d: &Brush, r: Box4, c: i32, from: u32, to: u32) {
         return;
     }
     let [x, y, w, h] = r;
-    let save = SaveDC(d.0);
-    if save == 0 {
+    let mut g = null_mut();
+    let mut brush = null_mut();
+    let mut path = null_mut();
+    if gp::GdipCreateFromHDC(d.0, &mut g) != 0 {
+        d.soft_panel(r, from, c);
         return;
     }
-    let region = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, c, c);
-    if !region.is_null() {
-        if ExtSelectClipRgn(d.0, region, RGN_AND) != 0 {
-            d.wash(r, from, to, true);
+    gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias8x8);
+    gp::GdipSetPixelOffsetMode(g, gp::PixelOffsetModeHalf);
+    let start = gp::Point { X: x, Y: y };
+    let end = gp::Point { X: x, Y: y + h };
+    if gp::GdipCreateLineBrushI(&start, &end, from, to, gp::WrapModeTileFlipXY, &mut brush) == 0 {
+        if w == h && c >= w {
+            gp::GdipFillEllipseI(g, brush as _, x, y, w, h);
+        } else if gp::GdipCreatePath(gp::FillModeWinding, &mut path) == 0 {
+            let c = c.clamp(1, w.min(h));
+            for (px, py, angle) in [
+                (x, y, 180.),
+                (x + w - c, y, 270.),
+                (x + w - c, y + h - c, 0.),
+                (x, y + h - c, 90.),
+            ] {
+                gp::GdipAddPathArc(path, px as f32, py as f32, c as f32, c as f32, angle, 90.);
+            }
+            gp::GdipClosePathFigure(path);
+            gp::GdipFillPath(g, brush as _, path);
+            gp::GdipDeletePath(path);
         }
-        DeleteObject(region);
+        gp::GdipDeleteBrush(brush as _);
     }
-    RestoreDC(d.0, save);
+    gp::GdipDeleteGraphics(g);
 }
 unsafe fn material(d: &Brush, r: Box4, corner: i32, hot: bool, backdrop: bool) {
     let [x, y, w, h] = r;

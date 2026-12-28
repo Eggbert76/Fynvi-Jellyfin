@@ -1024,7 +1024,8 @@ impl Deck {
                         } else {
                             0
                         };
-                        if dx * dx + dy * dy > r * r {
+                        let distance = dx * dx + dy * dy;
+                        if distance > (r + 1) * (r + 1) {
                             *pixel = 0;
                             continue;
                         }
@@ -1035,6 +1036,13 @@ impl Deck {
                         let c = *pixel;
                         let peak = (c & 255).max(c >> 8 & 255).max(c >> 16 & 255);
                         let alpha = (base + peak.saturating_sub(66) * 2).min(255);
+                        let alpha = if distance > (r - 1) * (r - 1) {
+                            (alpha as f32
+                                * (r as f32 + 0.5 - (distance as f32).sqrt()).clamp(0., 1.))
+                            .round() as u32
+                        } else {
+                            alpha
+                        };
                         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                         let grain = if peak < 84 { seed >> 31 } else { 0 };
                         let channel = |n: u32| ((((c >> n) & 255) + grain) * alpha + 127) / 255;

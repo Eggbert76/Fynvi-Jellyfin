@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-alpha.4.1 - Navigation and edges
+
+- Remove tab backgrounds and animate the active underline and page entrance. Respect reduced motion.
+- Smooth circular glass backgrounds, shared rounded panels and the playback console outline. Retain the existing cog artwork.
+
 ## 3.0.0-alpha.4 - Glass Engine
 
 - Navigation, search and library popovers sample the underlying frame through a reusable, downsampled two-pass blur. Reduced transparency skips sampling and uses solid controls.
