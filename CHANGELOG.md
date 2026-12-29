@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.1
+
+- Spotlight now samples up to seven distinct movies and series from your Jellyfin library each time Home loads. Press F5 on Home for another selection. Recently Added stays in date order.
+- If the random sample is unavailable, Spotlight shuffles recent titles locally.
+
 ## 3.1.0
 
 - Home gives short Continue Watching queues larger cards and reduces Spotlight height when the row is available. Spotlight thumbnails stay in place as you change titles.

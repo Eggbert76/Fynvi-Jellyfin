@@ -289,8 +289,14 @@ impl Ui {
         self.detail = None;
         let page = self.stack.last().unwrap().0.clone();
         let tx = self.tx.clone();
+        let randomise = self.prefs[1] && matches!(page, Page::Home);
         thread::spawn(move || {
-            let _ = tx.send(Msg::Data(generation, api.page(&page)));
+            let data = if randomise {
+                api.home_with_spotlight()
+            } else {
+                api.page(&page)
+            };
+            let _ = tx.send(Msg::Data(generation, data));
         });
     }
     pub fn focus_order(&self, width: i32, height: i32) -> Vec<Box4> {
@@ -954,8 +960,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         && !self.busy
                     {
                         if rows.iter().any(|r| r.0.starts_with("Recently added")) {
-                            self.sections.retain(|r| r.0 != "Spotlight");
-                            if let Some(r) =
+                            if self.sections.iter().any(|r| r.0 == "Spotlight") {
+                                self.sections.retain(|r| r.0 != "Recently added");
+                            } else if let Some(r) =
                                 self.sections.iter_mut().find(|r| r.0 == "Recently added")
                             {
                                 r.0 = "Spotlight".into();
@@ -1060,6 +1067,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             }
                             self.sections = rows;
                             if matches!(self.stack.last(), Some((Page::Home, _))) {
+                                self.feature = 0;
+                                self.hub.since = std::time::Instant::now();
                                 let api = self.api.clone().unwrap();
                                 let saved = self.hub.saved(&api);
                                 if !saved.is_empty() {
@@ -1527,7 +1536,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             if home && self.prefs[1] {
                 let features: Vec<_> = sections
                     .iter()
-                    .filter(|s| matches!(s.0.as_str(), "Recently added" | "Spotlight"))
+                    .find(|s| s.0 == "Spotlight")
+                    .or_else(|| sections.iter().find(|s| s.0 == "Recently added"))
+                    .into_iter()
                     .flat_map(|s| &s.1)
                     .filter(|v| matches!(txt(v, "Type"), "Movie" | "Series"))
                     .take(7)

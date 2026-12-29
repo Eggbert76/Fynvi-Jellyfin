@@ -60,6 +60,7 @@ fn mock(embedded: bool, fallback: bool) {
                     );
                     br#"{"User":{"Id":"usr"},"AccessToken":"dummy"}"#.to_vec()
                 }
+                "/Items" if hdr.contains("SortBy=Random") => br#"{"Items":[{"Id":"older","Name":"Archive","Type":"Series"}]}"#.to_vec(),
                 "/Items" => br#"{"Items":[{"Id":"movie","Name":"Test","Type":"Movie"}]}"#.to_vec(),
                 "/Users/usr/Items/movie"=>br#"{"Id":"movie","Name":"Test","Type":"Movie","People":[{"Id":"person","Name":"Actor"}]}"#.to_vec(),
                 "/Items/movie/Similar"=>br#"{"Items":[{"Id":"other","Name":"Other","Type":"Movie"}]}"#.to_vec(),
@@ -112,8 +113,13 @@ fn mock(embedded: bool, fallback: bool) {
         actions
     });
     let api = Api::login(addr, "name".into(), "mock".into()).unwrap();
-    let page = api.page(&Page::Home).unwrap();
-    let item = page.last().unwrap().1[0].clone();
+    let page = api.home_with_spotlight().unwrap();
+    let item = page.iter().find(|r| r.0 == "Recently added").unwrap().1[0].clone();
+    assert_eq!(item["Id"], "movie");
+    assert_eq!(
+        page.iter().find(|r| r.0 == "Spotlight").unwrap().1[0]["Id"],
+        "older"
+    );
     if !embedded {
         let expanded = hub::detail(&api, &item);
         assert_eq!(expanded["item"]["People"][0]["Name"], "Actor");

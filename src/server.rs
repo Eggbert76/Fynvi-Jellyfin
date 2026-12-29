@@ -298,6 +298,32 @@ impl Api {
         }
         Ok(api)
     }
+    pub fn home_with_spotlight(&self) -> Res<Vec<Section>> {
+        // Race the optional random sample against the normal Home requests.
+        // Never swap in a late batch while someone is selecting a title.
+        let (tx, rx) = channel();
+        let api = self.clone();
+        thread::spawn(move || {
+            let items = api.list(&format!(
+                "/Items?UserId={}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=Random&Limit=24&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount",
+                api.user
+            ));
+            let _ = tx.send(items);
+        });
+        let mut rows = self.page(&Page::Home)?;
+        let sample = rx
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .unwrap_or_default();
+        let latest = rows
+            .iter()
+            .find(|r| r.0 == "Recently added")
+            .map_or(&[][..], |r| r.1.as_slice());
+        let picks = spotlight_picks(sample, latest);
+        if !picks.is_empty() {
+            rows.push(("Spotlight".into(), picks));
+        }
+        Ok(rows)
+    }
     pub fn page(&self, page: &Page) -> Res<Vec<Section>> {
         let u = &self.user;
         let list = |path: String| -> Res<Vec<Value>> {
@@ -360,6 +386,57 @@ fn paths() {
     assert!(normalize("ftp://example.org").is_err());
     assert!(normalize("example.org?token=x").is_err());
     assert_eq!(enc("A & B"), "A%20%26%20B")
+}
+
+fn spotlight_picks(mut sample: Vec<Value>, latest: &[Value]) -> Vec<Value> {
+    use std::hash::{BuildHasher, RandomState};
+    let mut seen = std::collections::HashSet::new();
+    let mut fresh = |v: &Value| {
+        let id = txt(v, "Id");
+        matches!(txt(v, "Type"), "Movie" | "Series") && !id.is_empty() && seen.insert(id.to_owned())
+    };
+    sample.retain(&mut fresh);
+    // Also shuffle locally for servers that ignore SortBy=Random.
+    let order = RandomState::new();
+    let rank = |v: &Value| order.hash_one(txt(v, "Id"));
+    sample.sort_by_cached_key(rank);
+    if sample.len() < 7 {
+        let mut fallback: Vec<_> = latest.iter().filter(|v| fresh(v)).cloned().collect();
+        fallback.sort_by_cached_key(rank);
+        sample.extend(fallback);
+    }
+    sample.truncate(7);
+    sample
+}
+
+#[test]
+fn spotlight_draws_unique_titles_without_reordering_recent_items() {
+    let latest: Vec<_> = (0..24)
+        .map(|i| json!({"Id":i.to_string(),"Type":"Movie"}))
+        .collect();
+    let before = latest.clone();
+    let show = json!({"Id":"older","Type":"Series"});
+    let picks = spotlight_picks(
+        vec![
+            show.clone(),
+            show.clone(),
+            json!({"Type":"Episode","Id":"ep"}),
+        ],
+        &latest,
+    );
+    assert_eq!(picks[0], show);
+    assert_eq!(picks.len(), 7);
+    assert_eq!(
+        picks
+            .iter()
+            .map(|v| txt(v, "Id"))
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        7
+    );
+    assert_eq!(spotlight_picks(vec![], &latest).len(), 7);
+    assert_eq!(spotlight_picks(vec![], &latest[..2]).len(), 2);
+    assert_eq!(latest, before);
 }
 
 fn clean_home(rows: &mut Vec<Section>) {
