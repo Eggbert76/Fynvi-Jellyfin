@@ -77,11 +77,19 @@ impl Gpu {
         self.target.EndDraw(None, None).is_ok()
     }
 }
-pub fn presence(id: &str, name: String) -> Option<Sender<bool>> {
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let id = id.to_owned();
+const DISCORD_APP_ID: &str = "1587456057171648657";
+fn activity(name: &str, paused: bool) -> Value {
+    json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if paused{"Paused"}else{"Watching on Fynvi"}})
+}
+#[test]
+fn discord_payload() {
+    assert_eq!(DISCORD_APP_ID.parse::<u64>().unwrap(), 1587456057171648657);
+    let a = activity("Meridian Signal", false);
+    assert_eq!(a["type"], 3);
+    assert_eq!(a["details"], "Meridian Signal");
+    assert_eq!(activity("Demo", true)["state"], "Paused");
+}
+pub fn presence(name: String, initial_pause: bool) -> Sender<bool> {
     let (tx, rx) = channel::<bool>();
     thread::spawn(move || {
         let Some(mut p) = (0..10).find_map(|i| {
@@ -104,19 +112,19 @@ pub fn presence(id: &str, name: String) -> Option<Sender<bool>> {
             let n = u32::from_le_bytes(hdr[4..].try_into().unwrap()).min(65536);
             p.read_exact(&mut vec![0; n as usize])
         };
-        if rpc(0, json!({"v":1,"client_id":id})).is_err() {
+        if rpc(0, json!({"v":1,"client_id":DISCORD_APP_ID})).is_err() {
             return;
         }
-        let mut paused = Some(false);
+        let mut paused = Some(initial_pause);
         let mut nonce = 0;
         loop {
             nonce += 1;
-            let activity=paused.map(|v|json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if v{"Paused"}else{"Watching on Fynvi"}}));
+            let activity = paused.map(|v| activity(&name, v));
             if rpc(1,json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()})).is_err()||paused.is_none(){break}
             paused = rx.recv().ok();
         }
     });
-    Some(tx)
+    tx
 }
 #[derive(Default)]
 pub struct Desktop {

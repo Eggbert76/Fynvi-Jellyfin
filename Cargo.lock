@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Fynvi"
-version = "3.2.1"
+version = "3.2.2"
 dependencies = [
  "fynvi-core",
  "serde_json",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "fynvi-core"
-version = "3.2.1"
+version = "3.2.2"
 dependencies = [
  "serde_json",
 ]

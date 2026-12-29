@@ -753,11 +753,19 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     u.render(&Brush(mem), 1440, 800);
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ReleasePage)));
     u.action(Act::SettingsPage(settings::Category::Integrations));
-    u.action(Act::EditSetting("discord"));
-    SetWindowTextW(u.edits[0], w("not a number").as_ptr());
-    u.action(Act::EditDone(true));
-    assert_eq!(u.hub.editing, "discord");
-    u.action(Act::EditDone(false));
+    u.hub.config["discord"] = Value::Null;
+    assert!(!u.hub.enabled("discord"));
+    u.hub.config["discord"] = json!("12345");
+    assert!(!u.hub.enabled("discord"));
+    u.render(&Brush(mem), 936, 555);
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a, Act::ConfigToggle("discord"))));
+    u.action(Act::ConfigToggle("discord"));
+    assert!(u.hub.enabled("discord"));
+    u.action(Act::ConfigToggle("discord"));
+    assert!(!u.hub.enabled("discord"));
     assert!(u.settings && u.hub.editing.is_empty());
     u.action(Act::SettingsPage(settings::Category::Playback));
     let old_next = u.hub.enabled("next");

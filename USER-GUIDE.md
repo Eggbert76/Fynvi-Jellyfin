@@ -1,4 +1,4 @@
-# Fynvi 3.2.1 — User guide
+# Fynvi 3.2.2 — User guide
 
 ## Cinema
 
@@ -14,7 +14,7 @@ During playback press T or open Audio or Subtitles and select Tools. Change spee
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-3.2.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-3.2.2-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
@@ -117,13 +117,13 @@ The Windows taskbar preview provides back ten seconds, pause or play and forward
 
 ## Settings and services
 
-The gear opens Settings. Settings includes six accent colours, preview rotation, automatic next episode, controller and GPU presentation switches, Seerr address, Discord application ID and automatic update folder. Direct2D presents the native interface on supported hardware. Layout, gradients, text and preview composition still use CPU rendering. GDI handles unsupported devices, resizing and text entry.
+The gear opens Settings. Settings includes six accent colours, preview rotation, automatic next episode, controller and GPU presentation switches, Seerr address, Discord Rich Presence and automatic update folder. Direct2D presents the native interface on supported hardware. Layout, gradients, text and preview composition still use CPU rendering. GDI handles unsupported devices, resizing and text entry.
 
 Set your own Seerr address under More settings before opening Seerr. Type a title in search and choose Explore then Search or request in Seerr. Use Seerr requests to review availability and download progress exposed by your installation. Seerr controls login, requests, permissions and progress. Fynvi does not receive your Seerr API key or submit requests automatically. Your PC needs network access to your configured Seerr server and a trusted certificate.
 
 Open Jellyfin Web through Settings or F6. Back to Fynvi or F6 returns from either web view. Web playback uses the server web player. The WebView2 components are installed during Windows setup. Rerun the Fynvi setup executable to repair them if required. Each web view has a separate browser profile. Sign out of each independently.
 
-Discord Rich Presence is off by default. Enter a Discord application ID under More settings to share the title and pause state with the desktop Discord client on subsequent playback. Clear the field to disable it. This does not require a Discord user token.
+Discord Rich Presence is off by default, including when upgrading from an older version with a custom ID. Open Discord for Windows, enable activity sharing in Discord's Activity Privacy settings and turn on Settings > Integrations > Discord Rich Presence in Fynvi. Start a film or episode to share its title and pause state. The switch applies to all Fynvi profiles under this Windows account. Switch it off to clear the activity. Fynvi includes the public application ID and requires no Discord token.
 
 Fynvi keeps settings, watchlist metadata, browser profiles and cached images under %LOCALAPPDATA%\Fynvi (or the existing %LOCALAPPDATA%\Luma profile). The artwork cache reuses files for seven days and prunes toward 256 MiB per account on the first new cache write of a session. Native sign-out clears the session token. The cache and preferences remain. Close Fynvi before removing those files.
 

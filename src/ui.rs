@@ -976,7 +976,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     } else {
                         txt(&self.hub.config, "subtitle_memory").to_owned()
                     };
-                    deck.prepare(&v, a.clone(), tx.clone(), txt(&self.hub.config, "discord"));
+                    deck.prepare(&v, a.clone(), tx.clone());
                     window::frame_mode(GetParent(self.edits[0]), false);
                     self.deck = Some(deck);
                     thread::spawn(move || {
@@ -1237,13 +1237,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         if length > 0 {
                             d.duration = length
                         }
-                        if d.paused != paused {
-                            if let Some(tx) = &d.controls.presence {
-                                let _ = tx.send(paused);
-                            }
-                        }
+                        let changed = !d.ready || d.paused != paused;
                         d.paused = paused;
                         d.ready = true;
+                        if changed {
+                            d.sync_presence(self.hub.enabled("discord"));
+                        }
                     }
                 }
                 Msg::SyncFailed => {

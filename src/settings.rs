@@ -659,17 +659,11 @@ impl Ui {
                     None,
                     "Configure"
                 );
-                let discord = !txt(&self.hub.config, "discord").is_empty();
-                item!(
+                toggle!(
                     "Discord Rich Presence",
-                    if discord {
-                        "Configured — share your current playback."
-                    } else {
-                        "Not configured — optional playback sharing."
-                    },
-                    Act::EditSetting("discord"),
-                    None,
-                    "Configure"
+                    "Share the title and pause state with the Discord desktop app.",
+                    Act::ConfigToggle("discord"),
+                    self.hub.enabled("discord")
                 );
             }
             Category::Server => {
@@ -862,7 +856,6 @@ impl Ui {
     unsafe fn settings_editor(&mut self, d: &Brush, x: i32, y: i32, w: i32) {
         let (title,description,hint)=match self.hub.editing.as_str(){
             "seerr"=>("Seerr server","Enter the root URL of your Seerr instance.","https://seerr.example.org"),
-            "discord"=>("Discord Rich Presence","Enter your Discord application ID. Leave blank to disable sharing.","Discord application ID"),
             _=>("Trusted update folder","Enter an absolute folder path for publisher-signed releases. Leave blank to disable.","C:\\Fynvi\\Releases"),
         };
         self.settings_heading(d, x, y, w, title, description);
@@ -964,6 +957,11 @@ impl Ui {
             }
             Act::ConfigToggle(key) => {
                 self.hub.config[key] = json!(!self.hub.enabled(key));
+                if key == "discord" {
+                    if let Some(d) = self.deck.as_mut() {
+                        d.sync_presence(self.hub.enabled(key));
+                    }
+                }
                 self.hub.save();
             }
             Act::EditSetting(key) => {
@@ -972,7 +970,6 @@ impl Ui {
                 self.hub.editing = key.into();
                 let hint = match key {
                     "seerr" => "https://seerr.example.org",
-                    "discord" => "Discord application ID",
                     _ => "Absolute folder path",
                 };
                 SendMessageW(self.edits[0], 0x1501, 1, w(hint).as_ptr() as _);

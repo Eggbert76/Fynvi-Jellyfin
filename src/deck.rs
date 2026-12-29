@@ -484,7 +484,19 @@ pub struct Controls {
     pub presence: Option<Sender<bool>>,
 }
 impl Deck {
-    pub fn prepare(&mut self, v: &Value, api: Api, tx: Sender<Msg>, discord: &str) {
+    pub fn sync_presence(&mut self, enabled: bool) {
+        if !enabled || !self.ready || self.closing {
+            self.controls.presence = None;
+            return;
+        }
+        if let Some(tx) = &self.controls.presence {
+            if tx.send(self.paused).is_ok() {
+                return;
+            }
+        }
+        self.controls.presence = Some(crate::desktop::presence(self.name.clone(), self.paused));
+    }
+    pub fn prepare(&mut self, v: &Value, api: Api, tx: Sender<Msg>) {
         let id = txt(v, "Id").to_owned();
         self.controls.id = id.clone();
         self.pause.overview = txt(v, "Overview").to_owned();
@@ -512,7 +524,7 @@ impl Deck {
         });
         self.controls.api = Some(api.clone());
         self.controls.events = Some(tx.clone());
-        self.controls.presence = crate::desktop::presence(discord, self.name.clone());
+
         let series = txt(v, "SeriesId").to_owned();
         thread::spawn(move || {
             let u = &api.user;

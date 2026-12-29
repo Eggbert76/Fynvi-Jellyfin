@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.2
+
+- Discord Rich Presence now uses Fynvi's application ID. Enable sharing in Settings > Integrations. It starts off, including after upgrading from a custom ID.
+- Sharing starts when the player reports playback and follows pause and resume. Turning it off clears the activity, including during picture-in-picture.
+
 ## 3.2.1
 
 - Movies and Series now have a single Filter dropdown beside the heading. It shows how many settings differ from the defaults and keeps sorting, view options and Reset all together.

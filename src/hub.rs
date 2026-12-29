@@ -158,7 +158,7 @@ impl Hub {
         }
     }
     pub fn enabled(&self, k: &str) -> bool {
-        self.config[k].as_bool().unwrap_or(true)
+        self.config[k].as_bool().unwrap_or(k != "discord")
     }
     pub fn saved(&self, api: &Api) -> Vec<Value> {
         self.config["watchlist"][key(api)]
@@ -614,7 +614,6 @@ impl Ui {
                 let value = read(self.edits[0]).trim().to_string();
                 if ok {
                     if (k == "seerr" && !value.is_empty() && parse(&value).is_err())
-                        || (k == "discord" && !value.is_empty() && value.parse::<u64>().is_err())
                         || (k == "updates"
                             && !value.is_empty()
                             && !PathBuf::from(&value).is_absolute())
