@@ -1,5 +1,49 @@
 # Changelog
 
+## 4.1.1 - Mini-player repaint fix
+
+- Restore the library behind the mini-player as it moves and snaps to a corner, preventing black trails without redrawing the entire page.
+
+## 4.1.0 — Connected
+
+- Explore now includes native Seerr discovery, search, film and season requests, request status, Trakt watchlists and recommendations. Local TMDB matches open Jellyfin details.
+- Trakt device linking and optional playback scrobbling. Windows encrypts saved service credentials per Jellyfin profile.
+- Discord Rich Presence adds episode details, playback timing, an optional public poster from Seerr and a privacy switch.
+- Optional Windows media keys and artwork, draggable corner docking, playback method and HDR details, artwork accents and animated poster transitions.
+- Installer downloads show progress and ask before closing Fynvi to run setup.
+
+## 4.0.2
+
+- View season opens the current episode's season with the episode in view. Back returns to the episode.
+- Detail artwork fades behind the navigation controls. Reduced transparency keeps the solid header.
+
+## 4.0.1
+
+- Removed the extra Resume button beside Continue watching. Use each card's play button to choose a title, or press Ctrl+R for the first unfinished item.
+
+## 4.0.0 — Immersion
+
+- Title pages use full-width still artwork, ambient colour, grouped playback actions and watched markers. Series badges include media information for the episode the Play button will start.
+- Resume directly from the Continue watching heading. Recommendations can draw on two recent titles and exclude repeated, finished and in-progress suggestions.
+- Playback settings add optional automatic intro and credit skips, fullscreen on play, and per-series audio and subtitle languages. Scrubbing can use chapter images when trickplay is missing.
+- Home requests run concurrently. Encrypted local snapshots let you browse previously loaded pages while Jellyfin responds. Fynvi preloads the first Movies and Series pages after discovery and remembers recent title tabs, seasons and positions.
+- On supported hardware, exposing an unchanged window can reuse the current GPU frame without another upload.
+
+## 3.2.5
+
+- The startup logo now stays fully visible for 1.6 seconds after the 0.8-second fade.
+
+## 3.2.4
+
+- The startup logo fades in over 0.8 seconds and stays visible for another 0.8 seconds. Reduced motion still skips the splash screen.
+
+## 3.2.3
+
+- Home updates only the preview area on supported hardware and skips redundant drawing behind loaded artwork.
+- The artwork cache favours recently displayed images and uses a soft 256 MiB pixel budget.
+- Series pages avoid copying the full episode list on each redraw.
+- Playback does less background work while controls are hidden. Progress reporting and optional Discord activity continue.
+
 ## 3.2.2
 
 - Discord Rich Presence now uses Fynvi's application ID. Enable sharing in Settings > Integrations. It starts off, including after upgrading from a custom ID.

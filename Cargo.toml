@@ -1,6 +1,6 @@
 [package]
 name="Fynvi"
-version="3.2.2"
+version="4.1.1"
 edition="2021"
 license="GPL-3.0-only"
 description="A native Windows desktop client for Jellyfin"
@@ -21,4 +21,4 @@ windows-sys={version="0.61",features=["Win32_System_Time","Win32_System_Threadin
 
 
 
-windows={version="0.62",features=["Win32_Security_Cryptography","Win32_Graphics_Direct2D_Common","Win32_Graphics_DirectWrite","Win32_Graphics_Dxgi_Common","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_System_Com","Win32_UI_Input_XboxController"]}
+windows={version="0.62",features=["Media","Storage_Streams","Storage","Foundation","Win32_System_WinRT","Win32_Security_Cryptography","Win32_Graphics_Direct2D_Common","Win32_Graphics_DirectWrite","Win32_Graphics_Dxgi_Common","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_System_Com","Win32_UI_Input_XboxController"]}

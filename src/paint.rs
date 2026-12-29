@@ -6,7 +6,11 @@ thread_local! {static COLOUR:std::cell::Cell<usize>=const{std::cell::Cell::new(0
 pub fn set_accent(i: usize) {
     COLOUR.set(i % 6)
 }
+thread_local! {pub static ART_ACCENT:std::cell::Cell<Option<u32>>=const{std::cell::Cell::new(None)};}
 pub fn accent() -> u32 {
+    if let Some(c) = ART_ACCENT.get() {
+        return c;
+    }
     [0x68ead1, 0xb69bff, 0x7dcaff, 0xffb981, 0xff92b8, 0xe1e4ed][COLOUR.get()]
 }
 pub const PANEL: u32 = 0x191f2a;
@@ -358,6 +362,7 @@ pub struct Image(
     i32,
     std::cell::Cell<(HBITMAP, i32, i32, bool)>,
     Option<Logo>,
+    std::cell::Cell<std::time::Instant>,
 );
 impl Drop for Image {
     fn drop(&mut self) {
@@ -371,6 +376,13 @@ impl Drop for Image {
     }
 }
 impl Image {
+    pub fn last_used(&self) -> std::time::Instant {
+        self.5.get()
+    }
+    pub fn pixel_bytes(&self) -> u64 {
+        let (_, w, h, _) = self.3.get();
+        4 * (self.1 as u64 * self.2 as u64 + w as u64 * h as u64)
+    }
     pub unsafe fn decode(bytes: Vec<u8>, logo: bool) -> Option<Self> {
         let stream = SHCreateMemStream(bytes.as_ptr(), bytes.len() as _);
         if stream.is_null() {
@@ -390,6 +402,7 @@ impl Image {
                         y as _,
                         Default::default(),
                         Some(Logo(img, stream)),
+                        std::cell::Cell::new(std::time::Instant::now()),
                     ));
                 }
                 gp::GdipCreateHBITMAPFromBitmap(img as _, &mut bitmap, 0xff171924);
@@ -400,7 +413,14 @@ impl Image {
         if bitmap.is_null() {
             None
         } else {
-            Some(Self(bitmap, x as _, y as _, Default::default(), None))
+            Some(Self(
+                bitmap,
+                x as _,
+                y as _,
+                Default::default(),
+                None,
+                std::cell::Cell::new(std::time::Instant::now()),
+            ))
         }
     }
     pub unsafe fn hue(&self, dc: HDC) -> u32 {
@@ -433,6 +453,7 @@ impl Image {
         if !visible(dc, [x, y, a, b]) {
             return;
         }
+        self.5.set(std::time::Instant::now());
         if let Some(logo) = &self.4 {
             let mut g = null_mut();
             let aw = a.min(self.1 * b / self.2).max(1);
@@ -624,7 +645,14 @@ impl Image {
             DIB_RGB_COLORS,
         );
         ReleaseDC(null_mut(), dc);
-        Self(b, sx as _, sy as _, Default::default(), None)
+        Self(
+            b,
+            sx as _,
+            sy as _,
+            Default::default(),
+            None,
+            std::cell::Cell::new(std::time::Instant::now()),
+        )
     }
 }
 impl Brush {

@@ -88,22 +88,35 @@ impl Api {
             let items=self.list(&format!("/Items?UserId={u}&Recursive=true&Limit=24&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams,Studios,LocalTrailerCount&{query}"));
             if !items.is_empty(){rows.push((name.into(),items));}
         }
-        let recent=seed.or_else(||self.list(&format!("/Items?UserId={u}&Recursive=true&IncludeItemTypes=Movie,Episode&IsPlayed=true&SortBy=DatePlayed&SortOrder=Descending&Limit=1")).into_iter().next());
-        if let Some(v) = recent {
+        // Mix the current resume item with a second, distinct recent title.
+        let history=self.list(&format!("/Items?UserId={u}&Recursive=true&IncludeItemTypes=Movie,Episode&IsPlayed=true&SortBy=DatePlayed&SortOrder=Descending&Limit=16"));
+        let mut seen = std::collections::HashSet::new();
+        let mut suggestions = std::collections::HashSet::new();
+        let mut used = 0;
+        for v in seed.into_iter().chain(history) {
             let (id, name) = if txt(&v, "SeriesId").is_empty() {
                 (txt(&v, "Id"), txt(&v, "Name"))
             } else {
                 (txt(&v, "SeriesId"), txt(&v, "SeriesName"))
             };
-            let mut items = self.list(&format!(
-                "/Items/{}/Similar?UserId={u}&Limit=18&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams",
-                enc(id)
-            ));
+            if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
+                continue;
+            }
+            if seen.len() > 2 || self.cancelled() {
+                break;
+            }
+            let mut items=self.list(&format!("/Items/{}/Similar?UserId={u}&Limit=18&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams",enc(id)));
+            items.retain(|x| {
+                let other = txt(x, "Id");
+                !other.is_empty()
+                    && other != id
+                    && x["UserData"]["Played"] != true
+                    && num(&x["UserData"], "PlaybackPositionTicks") == 0
+                    && suggestions.insert(other.to_owned())
+            });
             if !items.is_empty() {
-                items.retain(|x| txt(x, "Id") != id && x["UserData"]["Played"] != true);
-                if !items.is_empty() {
-                    rows.insert(0, (format!("Because you watched {name}"), items));
-                }
+                rows.insert(used, (format!("Because you watched {name}"), items));
+                used += 1;
             }
         }
         rows
@@ -120,21 +133,35 @@ impl Api {
         self.request(path, if body.is_some() { "POST" } else { "GET" }, body)
     }
     pub fn request(&self, path: &str, verb: &str, body: Option<Value>) -> Res<Vec<u8>> {
-        self.request_inner(path, verb, body, true)
+        self.request_inner(path, verb, body, true, None, None)
     }
     pub fn public_get(path: &str) -> Res<Vec<u8>> {
         let api = Self {
             base: "https://api.github.com".into(),
             ..Default::default()
         };
-        api.request_inner(path, "GET", None, false)
+        api.request_inner(path, "GET", None, false, None, None)
     }
-    pub(crate) fn release_asset(path: &str) -> Res<Vec<u8>> {
+    pub(crate) fn release_asset(path: &str, progress: &dyn Fn(usize)) -> Res<Vec<u8>> {
         let api = Self {
             base: "https://github.com".into(),
             ..Default::default()
         };
-        api.request_inner(path, "GET", None, false)
+        api.request_inner(path, "GET", None, false, None, Some(progress))
+    }
+    pub(crate) fn service(&self, path: &str, headers: &str, body: Option<Value>) -> Res<Value> {
+        let b = self.request_inner(
+            path,
+            if body.is_some() { "POST" } else { "GET" },
+            body,
+            false,
+            Some(headers),
+            None,
+        )?;
+        if b.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&b).map_err(|_| "Unexpected service response".into())
     }
     fn request_inner(
         &self,
@@ -142,6 +169,8 @@ impl Api {
         verb: &str,
         body: Option<Value>,
         auth: bool,
+        headers: Option<&str>,
+        progress: Option<&dyn Fn(usize)>,
     ) -> Res<Vec<u8>> {
         if self.cancelled() {
             return Err(CANCELLED.into());
@@ -184,7 +213,8 @@ impl Api {
             ))?;
             let flag = WINHTTP_DISABLE_REDIRECTS;
             // Only public installer downloads need GitHub's HTTPS asset redirect.
-            let asset = !auth
+            let asset = headers.is_none()
+                && !auth
                 && self.base == "https://github.com"
                 && path.starts_with("/Eggbert76/Fynvi-Jellyfin/releases/download/");
             if !asset
@@ -199,7 +229,9 @@ impl Api {
             }
             let data = body.map(|x| x.to_string()).unwrap_or_default();
             let n = data.len() as u32;
-            let hdr = w(&if auth {
+            let hdr = w(&if let Some(h) = headers {
+                format!("Content-Type: application/json\r\n{h}")
+            } else if auth {
                 format!(
                     "Authorization: {}\r\nContent-Type: application/json\r\n",
                     self.auth()
@@ -231,6 +263,9 @@ impl Api {
             ) == 0
             {
                 return Err(fail());
+            }
+            if headers.is_some() && !(200..300).contains(&code) {
+                return Err(format!("HTTP {code}"));
             }
             if code == 401 {
                 if auth && !self.token.is_empty() {
@@ -270,6 +305,9 @@ impl Api {
                     break;
                 }
                 out.extend_from_slice(&buf[..n as usize]);
+                if let Some(progress) = progress {
+                    progress(out.len())
+                }
                 if out.len() > 24_000_000 {
                     return Err("Response too large".into());
                 }
@@ -354,9 +392,27 @@ impl Api {
         let mut sections = vec![];
         match page {
             Page::Home => {
-                let latest=list(format!("/Items?UserId={u}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated&SortOrder=Descending&Limit=24&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount"))?;
-                for(label,path)in [("Continue watching",format!("/UserItems/Resume?UserId={u}&MediaTypes=Video&Limit=18&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount")),("Next up",format!("/Shows/NextUp?UserId={u}&Limit=18&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount"))]{
-match list(path) { Ok(items) if !items.is_empty() => sections.push((label.into(),items)), Err(e) if e == SESSION_EXPIRED || e == CANCELLED => return Err(e), _ => {} }}
+                let fields="Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount";
+                let (latest, resume, next) = thread::scope(|s| {
+                    let resume=s.spawn(||list(format!("/UserItems/Resume?UserId={u}&MediaTypes=Video&Limit=18&Fields={fields}")));
+                    let next = s.spawn(|| {
+                        list(format!("/Shows/NextUp?UserId={u}&Limit=18&Fields={fields}"))
+                    });
+                    let latest=list(format!("/Items?UserId={u}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated&SortOrder=Descending&Limit=24&Fields={fields}"));
+                    (
+                        latest,
+                        resume.join().unwrap_or_else(|_| Err(CANCELLED.into())),
+                        next.join().unwrap_or_else(|_| Err(CANCELLED.into())),
+                    )
+                });
+                let latest = latest?;
+                for (label, result) in [("Continue watching", resume), ("Next up", next)] {
+                    match result {
+                        Ok(items) if !items.is_empty() => sections.push((label.into(), items)),
+                        Err(e) if e == SESSION_EXPIRED || e == CANCELLED => return Err(e),
+                        _ => {}
+                    }
+                }
                 sections.push(("Recently added".into(), latest));
                 clean_home(&mut sections);
             }

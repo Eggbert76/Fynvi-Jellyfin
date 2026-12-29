@@ -249,10 +249,19 @@ fn asset(bytes: &[u8]) -> Option<(String, String, String)> {
         sha.to_ascii_lowercase(),
     ))
 }
-pub fn download() -> Option<Download> {
+pub fn download(progress: impl Fn(usize, usize)) -> Option<Download> {
     let meta = crate::server::Api::public_get(REBRAND_API).ok()?;
     let (path, name, expected) = asset(&meta)?;
-    let bytes = crate::server::Api::release_asset(&path).ok()?;
+    let parsed: serde_json::Value = serde_json::from_slice(&meta).ok()?;
+    let total = parsed["assets"]
+        .as_array()?
+        .iter()
+        .find(|a| a["name"] == name)?["size"]
+        .as_u64()? as usize;
+    let bytes = crate::server::Api::release_asset(&path, &|n| progress(n, total)).ok()?;
+    if bytes.len() != total {
+        return None;
+    }
     if !bytes.starts_with(b"MZ") || digest(&bytes)? != expected {
         return None;
     }

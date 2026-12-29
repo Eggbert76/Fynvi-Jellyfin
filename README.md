@@ -31,7 +31,7 @@ Fynvi (formerly Luma) brings a responsive, cinematic library and an integrated d
 
 Screenshots use fictional demonstration data and original placeholder artwork. No films, television episodes or recordings are distributed.
 
-Fynvi 3.0 adds a floating playback console, Home customisation, subtitle defaults, a live server activity popover and Ctrl+K quick commands.
+Fynvi 4.1 adds native Seerr discovery and requests, Trakt watchlists and scrobbling, richer Discord activity, Windows media controls and corner docking. See the [connection guide](USER-GUIDE.md#connected) for optional account setup.
 
 ## Install
 

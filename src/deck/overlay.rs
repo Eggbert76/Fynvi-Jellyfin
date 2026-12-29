@@ -469,6 +469,10 @@ impl DockLayout {
 }
 #[derive(Default)]
 pub(super) struct DockUi {
+    grab: Option<(i32, i32)>,
+    dragged: Option<(i32, i32)>,
+    corner: (bool, bool),
+    snap: Option<(std::time::Instant, i32, i32)>,
     last_move: Option<std::time::Instant>,
     pointer: Option<(i32, i32)>,
     pressed: Option<DockAction>,
@@ -576,6 +580,11 @@ impl Deck {
     }
     pub unsafe fn dock_point(&mut self, p: (i32, i32)) {
         let local = self.dock_local(p);
+        if let Some((gx, gy)) = self.dock_ui.grab {
+            if self.dock_ui.dragged.is_some() || (local.0 - gx).abs() + (local.1 - gy).abs() > 5 {
+                self.dock_ui.dragged = Some((p.0 - gx, p.1 - gy));
+            }
+        }
         if self.dock_ui.pointer != Some(local) {
             self.dock_ui.last_move = Some(std::time::Instant::now());
         }
@@ -588,6 +597,14 @@ impl Deck {
         let visible = self.dock_ui.visual.as_ref().is_some_and(|v| v.alpha > 32);
         self.dock_point(p);
         self.dock_ui.pressing = true;
+        if self.docked
+            && DockLayout::new(self.dock_rect[2], self.dock_rect[3])
+                .hit(self.dock_local(p))
+                .is_none()
+        {
+            self.dock_ui.grab = Some(self.dock_local(p));
+            self.dock_ui.snap = None;
+        }
         SetCapture(GetParent(self.host));
         if visible {
             let layout = DockLayout::new(self.dock_rect[2], self.dock_rect[3]);
@@ -606,6 +623,17 @@ impl Deck {
         self.dock_ui.seek_x = None;
         if GetCapture() == GetParent(self.host) {
             ReleaseCapture();
+        }
+        self.dock_ui.grab = None;
+        if let Some((left, top)) = self.dock_ui.dragged.take() {
+            let mut rc = RECT::default();
+            GetClientRect(GetParent(self.host), &mut rc);
+            self.dock_ui.corner = (
+                left * 2 + self.dock_rect[2] < rc.right,
+                top * 2 + self.dock_rect[3] < rc.bottom,
+            );
+            self.dock_ui.snap = Some((std::time::Instant::now(), left, top));
+            return;
         }
         self.dock_point((x, y));
         self.dock_ui.last_move = Some(std::time::Instant::now());
@@ -632,6 +660,9 @@ impl Deck {
             }
         }
     }
+    pub(crate) fn dock_bounds(&self) -> Option<Box4> {
+        (self.docked && self.dock_rect[2] > 0).then_some(self.dock_rect)
+    }
     pub unsafe fn tick_dock(&mut self) {
         let parent = GetParent(self.host);
         if IsIconic(parent) != 0 {
@@ -639,6 +670,8 @@ impl Deck {
         }
         let mut pt = POINT::default();
         if self.dock_captured() && GetCapture() != parent {
+            self.dock_ui.grab = None;
+            self.dock_ui.dragged = None;
             self.dock_ui.pressed = None;
             self.dock_ui.pressing = false;
             self.dock_ui.seek_x = None;
@@ -650,24 +683,57 @@ impl Deck {
                 self.dock_ui.pointer = None;
             }
         }
-        self.paint_dock(parent);
+        if self.docked && (self.dock_ui.dragged.is_some() || self.dock_ui.snap.is_some()) {
+            let mut rc = RECT::default();
+            GetClientRect(parent, &mut rc);
+            self.draw_docked(parent, rc.right, rc.bottom);
+        } else {
+            self.paint_dock(parent);
+        }
     }
     pub unsafe fn draw_docked(&mut self, parent: HWND, a: i32, b: i32) {
-        self.place_pip(parent, dock_geometry(a, b));
+        let mut r = dock_geometry(a, b);
+        if self.dock_ui.corner.0 {
+            r[0] = 18
+        }
+        if self.dock_ui.corner.1 {
+            r[1] = 88
+        }
+        if let Some((x, y)) = self.dock_ui.dragged {
+            r[0] = x;
+            r[1] = y;
+        } else if let Some((t, x, y)) = self.dock_ui.snap {
+            let p = t.elapsed().as_secs_f32() / 0.18;
+            if p >= 1. || style::reduced() {
+                self.dock_ui.snap = None;
+            } else {
+                for (i, from) in [x, y].into_iter().enumerate() {
+                    r[i] += ((from - r[i]) as f32 * (1. - p).powi(3)).round() as i32;
+                }
+            }
+        }
+        r[0] = r[0].clamp(0, (a - r[2]).max(0));
+        r[1] = r[1].clamp(0, (b - r[3]).max(0));
+        self.place_pip(parent, r);
     }
     unsafe fn place_pip(&mut self, parent: HWND, r: Box4) {
         if self.dock_rect != r || self.video_size == (0, 0) {
             let [x, y, w, h] = r;
-            SetWindowPos(
+            let resized = self.dock_rect[2..] != r[2..] || self.video_size == (0, 0);
+            if SetWindowPos(
                 self.host,
                 HWND_TOP,
                 x,
                 y,
                 w,
                 h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            if self.docked {
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | if self.docked { SWP_NOCOPYBITS } else { 0 },
+            ) == 0
+            {
+                return;
+            }
+            // A window region moves with its host. Replacing it mid-drag forces a background erase.
+            if self.docked && resized {
                 let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, 18, 18);
                 if SetWindowRgn(self.host, region, 1) == 0 {
                     DeleteObject(region);
@@ -924,6 +990,15 @@ fn dock_commands() {
         assert!(!deck.pip_active() && deck.host == host);
         deck.enter_dock();
         deck.draw_docked(parent, 990, 620);
+        let [x, y, _, h] = deck.dock_bounds().unwrap();
+        deck.dock_press((x + 3, y + h / 2));
+        deck.dock_point((73, 110 + h / 2));
+        deck.draw_docked(parent, 990, 620);
+        assert_eq!(deck.dock_rect[..2], [70, 110]);
+        deck.dock_click(73, 110 + h / 2);
+        deck.dock_ui.snap.as_mut().unwrap().0 -= std::time::Duration::from_millis(200);
+        deck.draw_docked(parent, 990, 620);
+        assert_eq!(deck.dock_rect[..2], [18, 88]);
         deck.test_dock_action(1);
         assert_eq!(port.commands.try_recv().unwrap(), "stop");
         deck.finish();

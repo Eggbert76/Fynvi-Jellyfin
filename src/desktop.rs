@@ -61,10 +61,18 @@ impl Gpu {
             size,
         })
     }
-    pub unsafe fn display(&self, bits: *mut std::ffi::c_void, pitch: u32) -> bool {
-        GdiFlush();
-        if self.frame.CopyFromMemory(None, bits, pitch).is_err() {
-            return false;
+    pub unsafe fn display(&self, bits: *mut std::ffi::c_void, pitch: u32, rows: i32) -> bool {
+        if rows > 0 {
+            GdiFlush();
+            let rect = D2D_RECT_U {
+                left: 0,
+                top: 0,
+                right: self.size.0 as u32,
+                bottom: rows.clamp(1, self.size.1) as u32,
+            };
+            if self.frame.CopyFromMemory(Some(&rect), bits, pitch).is_err() {
+                return false;
+            }
         }
         self.target.BeginDraw();
         self.target.DrawBitmap(
@@ -78,19 +86,52 @@ impl Gpu {
     }
 }
 const DISCORD_APP_ID: &str = "1587456057171648657";
-fn activity(name: &str, paused: bool) -> Value {
-    json!({"type":3,"details":name.chars().take(110).collect::<String>(),"state":if paused{"Paused"}else{"Watching on Fynvi"}})
+pub fn activity(
+    title: &str,
+    episode: &str,
+    paused: bool,
+    pos: i64,
+    duration: i64,
+    speed: f64,
+    art: &str,
+    private: bool,
+) -> Value {
+    let state = if paused { "Paused" } else { "Watching" };
+    if private {
+        return json!({"type":3,"details":"Fynvi","state":state});
+    }
+    let mut a = json!({"type":3,"details":title.chars().take(110).collect::<String>(),"state":if episode.is_empty(){state.to_owned()}else{format!("{state} · {episode}").chars().take(120).collect()}});
+    if !paused && duration > pos && pos >= 0 {
+        let now = services::now();
+        a["timestamps"] = json!({"start":now-(pos as f64/1e7/speed) as i64,"end":now+((duration-pos)as f64/1e7/speed)as i64});
+    }
+    if art.starts_with("https://image.tmdb.org/t/p/w500/") {
+        a["assets"] = json!({"large_image":art,"large_text":"Fynvi"})
+    }
+    a
 }
 #[test]
 fn discord_payload() {
-    assert_eq!(DISCORD_APP_ID.parse::<u64>().unwrap(), 1587456057171648657);
-    let a = activity("Meridian Signal", false);
-    assert_eq!(a["type"], 3);
-    assert_eq!(a["details"], "Meridian Signal");
-    assert_eq!(activity("Demo", true)["state"], "Paused");
+    let data = activity("Demo", "S03 E05", false, 10, 1000000000, 1., "", false);
+    assert!(data["timestamps"]["end"].is_number());
+    assert!(txt(&data, "state").contains("S03 E05"));
+    let hidden = activity(
+        "Demo",
+        "S03 E05",
+        false,
+        10,
+        1000000000,
+        1.,
+        "https://image.tmdb.org/t/p/w500/a.jpg",
+        true,
+    );
+    assert_eq!(
+        hidden,
+        json!({"type":3,"details":"Fynvi","state":"Watching"})
+    );
 }
-pub fn presence(name: String, initial_pause: bool) -> Sender<bool> {
-    let (tx, rx) = channel::<bool>();
+pub fn presence(initial: Value) -> Sender<Value> {
+    let (tx, rx) = channel::<Value>();
     thread::spawn(move || {
         let Some(mut p) = (0..10).find_map(|i| {
             std::fs::OpenOptions::new()
@@ -115,11 +156,11 @@ pub fn presence(name: String, initial_pause: bool) -> Sender<bool> {
         if rpc(0, json!({"v":1,"client_id":DISCORD_APP_ID})).is_err() {
             return;
         }
-        let mut paused = Some(initial_pause);
+        let mut paused = Some(initial);
         let mut nonce = 0;
         loop {
             nonce += 1;
-            let activity = paused.map(|v| activity(&name, v));
+            let activity = &paused;
             if rpc(1,json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()})).is_err()||paused.is_none(){break}
             paused = rx.recv().ok();
         }

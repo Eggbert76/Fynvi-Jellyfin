@@ -5,7 +5,7 @@ fn path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")?;
     Some(hub::root().join("session.bin"))
 }
-fn protect(mut bytes: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
+pub(crate) fn protect(mut bytes: Vec<u8>, encrypt: bool) -> Option<Vec<u8>> {
     unsafe {
         let input = CRYPT_INTEGER_BLOB {
             cbData: bytes.len() as _,

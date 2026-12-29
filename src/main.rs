@@ -11,6 +11,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
+mod cache;
 mod diagnostics;
 mod player;
 mod server;
@@ -48,5 +49,7 @@ mod deck;
 mod desktop;
 mod hub;
 mod preview;
+mod services;
 mod session;
+mod transport;
 mod web;

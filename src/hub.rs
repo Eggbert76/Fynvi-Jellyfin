@@ -45,7 +45,7 @@ fn rebrand_profile_root() {
 pub fn key(a: &Api) -> String {
     hash(&(a.base.as_str(), a.user.as_str()))
 }
-fn hash(v: impl Hash) -> String {
+pub(crate) fn hash(v: impl Hash) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);
     format!("{:016x}", h.finish())
@@ -101,16 +101,34 @@ pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
     }
     bytes
 }
+#[test]
+fn recent_detail_limit() {
+    let mut hub = Hub::default();
+    for i in 0..5 {
+        hub.data = json!({"item":{"Id":i.to_string()},"similar":[]});
+        hub.season = i;
+        hub.retain_detail();
+        assert!(hub.data.is_null());
+    }
+    assert_eq!(hub.recent_details.len(), 3);
+    assert_eq!(hub.recent_details[0].2, 4);
+    assert_eq!(hub.recent_details[2].2, 2);
+    assert!(!hub.enabled("auto_intro") || hub.config["auto_intro"] == true);
+}
 pub struct Hub {
+    pub services: services::State,
     pub profile_name: String,
     pub ctx: context::Context,
     pub fx: style::Effects,
     pub config: Value,
     pub tab: usize,
     pub season: i64,
+    pub locate_episode: Option<String>,
+    pub origin: Option<Box4>,
     pub offset: usize,
     pub data: Value,
     pub history: Vec<Value>,
+    pub recent_details: Vec<(Instant, Value, i64, usize, usize)>,
     pub since: Instant,
     pub last_move: Instant,
     pub seerr: bool,
@@ -135,11 +153,15 @@ impl Default for Hub {
             fx: Default::default(),
             ctx: Default::default(),
             profile_name: String::new(),
+            services: Default::default(),
             tab: 0,
             season: -1,
+            locate_episode: None,
+            origin: None,
             offset: 0,
             data: Value::Null,
             history: vec![],
+            recent_details: vec![],
             since: Instant::now(),
             last_move: Instant::now(),
             seerr: false,
@@ -151,6 +173,21 @@ impl Default for Hub {
     }
 }
 impl Hub {
+    pub fn retain_detail(&mut self) {
+        let data = self.data.take();
+        if data["item"]["Id"].is_string()
+            && data["similar"].is_array()
+            && data["episodes"].as_array().is_none_or(|e| e.len() <= 600)
+        {
+            self.recent_details
+                .retain(|(_, v, ..)| v["item"]["Id"] != data["item"]["Id"]);
+            self.recent_details.insert(
+                0,
+                (Instant::now(), data, self.season, self.tab, self.offset),
+            );
+            self.recent_details.truncate(3);
+        }
+    }
     pub fn save(&self) {
         if !cfg!(test) {
             let _ = fs::create_dir_all(root());
@@ -158,7 +195,17 @@ impl Hub {
         }
     }
     pub fn enabled(&self, k: &str) -> bool {
-        self.config[k].as_bool().unwrap_or(k != "discord")
+        self.config[k].as_bool().unwrap_or(!matches!(
+            k,
+            "discord"
+                | "windows_media"
+                | "trakt_sync"
+                | "discord_private"
+                | "discord_art"
+                | "auto_intro"
+                | "auto_credits"
+                | "auto_cinema"
+        ))
     }
     pub fn saved(&self, api: &Api) -> Vec<Value> {
         self.config["watchlist"][key(api)]
@@ -203,14 +250,37 @@ impl Ui {
                 self.hub.history.push(old)
             }
         }
+        self.hub.origin = self
+            .hits
+            .iter()
+            .find(|(_, a)| matches!(a,Act::Info(it)|Act::Open(it) if it["Id"]==v["Id"]))
+            .map(|(r, _)| *r);
+        self.hub.retain_detail();
         self.hub.offset = 0;
         self.hub.season = -1;
+        self.hub.locate_episode = None;
         self.hub.tab = match txt(&v, "Type") {
             "Series" => 0,
             "Person" => 2,
             _ => 1,
         };
-        self.hub.data = json!({"item":v});
+        if let Some(i) = self
+            .hub
+            .recent_details
+            .iter()
+            .position(|(stamp, data, ..)| {
+                stamp.elapsed().as_secs() < 300 && data["item"]["Id"] == v["Id"]
+            })
+        {
+            let (_, data, season, tab, offset) = self.hub.recent_details.remove(i);
+            self.detail = Some(data["item"].clone());
+            self.hub.data = data;
+            self.hub.season = season;
+            self.hub.tab = tab;
+            self.hub.offset = offset;
+        } else {
+            self.hub.data = json!({"item":v});
+        }
         if !style::reduced() {
             self.hub.fx.transition = Some(Instant::now())
         }
@@ -235,7 +305,9 @@ impl Ui {
         let series = txt(v, "Type") == "Series";
         let person = txt(v, "Type") == "Person";
         let api = self.api.as_ref().unwrap();
-        let saved = self.hub.saved(api).iter().any(|a| a["Id"] == v["Id"]);
+        let saved = self.hub.config["watchlist"][key(api)]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|a| a["Id"] == v["Id"]));
         let mut left = x;
         for (i, label) in [
             "Episodes",
@@ -269,7 +341,7 @@ impl Ui {
             left += 136;
         }
         let fav = v["UserData"]["IsFavorite"] == true;
-        if !person {
+        if !person && (width + 2 * x < 1000 || txt(v, "Type") == "Episode") {
             self.button(
                 d,
                 [x + width - 286, y, 144, 36],
@@ -285,14 +357,28 @@ impl Ui {
                 fav,
             );
         }
-        let mut items = match self.hub.tab {
+        // Borrow the library metadata until pagination is resolved. Only the displayed
+        // page needs owned values for hit targets.
+        let source = match self.hub.tab {
             0 => self.hub.data["episodes"].as_array(),
             1 => v["People"].as_array(),
             _ => self.hub.data["similar"].as_array(),
         }
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
+        let mut items: Vec<&Value> = source.iter().collect();
         if self.hub.tab == 0 && !items.is_empty() {
+            if let Some(id) = self.hub.locate_episode.take() {
+                if let Some(ep) = items.iter().find(|e| !id.is_empty() && txt(e, "Id") == id) {
+                    self.hub.season = num(ep, "ParentIndexNumber");
+                    self.hub.offset = items
+                        .iter()
+                        .filter(|e| num(e, "ParentIndexNumber") == self.hub.season)
+                        .position(|e| txt(e, "Id") == id)
+                        .unwrap_or(0)
+                        .saturating_sub(1);
+                }
+            }
             if self.hub.season < 0 {
                 self.hub.season = items
                     .iter()
@@ -302,6 +388,26 @@ impl Ui {
                     .unwrap_or(0);
             }
             items.retain(|e| num(e, "ParentIndexNumber") == self.hub.season);
+        }
+        let eps = self.hub.tab == 0;
+        let cols = (width / if eps { 320 } else { 155 }).clamp(
+            3,
+            if self.hub.config["cinema"] == true {
+                if eps {
+                    4
+                } else {
+                    7
+                }
+            } else if eps {
+                8
+            } else {
+                12
+            },
+        ) as usize;
+        let total = items.len();
+        let begin = self.hub.offset.min(total.saturating_sub(cols));
+        let mut visible: Vec<Value> = items.into_iter().skip(begin).take(cols).cloned().collect();
+        if eps && !source.is_empty() {
             let r = [left, y, 156, 36];
             let open = matches!(self.hub.ctx.popup, Some(context::Popup::Seasons(_)));
             style::glass(d, r, style::SMALL_CORNER, open || inside(r, self.mouse));
@@ -321,7 +427,7 @@ impl Ui {
             );
             self.hits.push((r, Act::Season));
         }
-        if items.is_empty() {
+        if visible.is_empty() {
             d.label(
                 [x, y + 49, width, 32],
                 if self.hub.data["similar"].is_null() {
@@ -336,23 +442,7 @@ impl Ui {
             );
             return;
         }
-        let eps = self.hub.tab == 0;
-        let cols = (width / if eps { 320 } else { 155 }).clamp(
-            3,
-            if self.hub.config["cinema"] == true {
-                if eps {
-                    4
-                } else {
-                    7
-                }
-            } else if eps {
-                8
-            } else {
-                12
-            },
-        ) as usize;
         let step = (width - 76) / cols as i32;
-        let begin = self.hub.offset.min(items.len().saturating_sub(cols));
         let h = (height
             - if eps && height >= 265 {
                 158
@@ -369,7 +459,7 @@ impl Ui {
                 230
             },
         );
-        for (i, it) in items.iter_mut().skip(begin).take(cols).enumerate() {
+        for (i, it) in visible.iter_mut().enumerate() {
             if self.hub.tab == 1 {
                 it["Type"] = json!("Person");
             }
@@ -402,6 +492,11 @@ impl Ui {
                 }
             }
             if eps {
+                if it["UserData"]["Played"] == true && h >= 72 {
+                    let badge = [xx + card - 38, r[1] + 9, 28, 28];
+                    d.soft_panel(badge, 0xff000000 | accent(), 28);
+                    d.glyph(badge, 0xe73e, 15, BG);
+                }
                 let dur = num(it, "RunTimeTicks");
                 let done = num(&it["UserData"], "PlaybackPositionTicks");
                 if dur > 0 && (done > 0 || it["UserData"]["Played"] == true) {
@@ -477,7 +572,7 @@ impl Ui {
             }
             self.hits.push((
                 [xx - (step - 14 - card) / 2, y + 49, step - 14, h + 32],
-                Act::Info(it.clone()),
+                Act::Info(it.take()),
             ));
         }
         if begin > 0 {
@@ -488,7 +583,7 @@ impl Ui {
                 Act::More(begin.saturating_sub(cols)),
             )
         }
-        if begin + cols < items.len() {
+        if begin + cols < total {
             self.icon_button(
                 d,
                 [x + width - 34, y + 49 + h / 2 - 15, 32, 32],
@@ -621,10 +716,24 @@ impl Ui {
                         self.status = "Please check this value".into();
                         return;
                     }
-                    self.hub.config[k] = json!(value);
-                    self.hub.save();
+                    if matches!(k.as_str(), "seerr_key" | "trakt_id" | "trakt_secret") {
+                        if let Err(e) =
+                            services::save(&api, &k, &value, txt(&self.hub.config, "seerr"))
+                        {
+                            self.status = e;
+                            return;
+                        }
+                        if k != "seerr_key" {
+                            self.hub.services.reset();
+                        }
+                    } else {
+                        self.hub.config[k] = json!(value);
+                        self.hub.save();
+                    }
                 }
                 self.hub.editing.clear();
+                SetWindowTextW(self.edits[0], w("").as_ptr());
+                SendMessageW(self.edits[0], 0xcc, 0, 0);
                 SendMessageW(
                     self.edits[0],
                     0x1501,

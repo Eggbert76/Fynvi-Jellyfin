@@ -39,6 +39,7 @@ pub struct Settings {
     pub update_available: bool,
     pub downloaded: Option<update::Download>,
     pub downloading: bool,
+    pub percent: usize,
     pub repair_help: bool,
 }
 impl Settings {
@@ -517,6 +518,12 @@ impl Ui {
                     Act::ConfigToggle("ambient"),
                     self.hub.enabled("ambient")
                 );
+                toggle!(
+                    "Artwork accents",
+                    "Tint detail controls using the poster palette.",
+                    Act::ConfigToggle("dynamic_accent"),
+                    self.hub.enabled("dynamic_accent")
+                );
                 flush!();
                 y += 14;
                 self.settings_section(d, x, y, cell, "Motion & transparency");
@@ -632,6 +639,30 @@ impl Ui {
                     self.hub.enabled("next")
                 );
                 toggle!(
+                    "Skip intros",
+                    "Automatically skip marked intros once per episode.",
+                    Act::ConfigToggle("auto_intro"),
+                    self.hub.enabled("auto_intro")
+                );
+                toggle!(
+                    "Skip credits",
+                    "Jump past marked credits, preserving post-credit scenes.",
+                    Act::ConfigToggle("auto_credits"),
+                    self.hub.enabled("auto_credits")
+                );
+                toggle!(
+                    "Automatic cinema mode",
+                    "Start video playback in fullscreen.",
+                    Act::ConfigToggle("auto_cinema"),
+                    self.hub.enabled("auto_cinema")
+                );
+                toggle!(
+                    "Remember series languages",
+                    "Reuse audio and subtitle choices for each series.",
+                    Act::ConfigToggle("series_tracks"),
+                    self.hub.enabled("series_tracks")
+                );
+                toggle!(
                     "GPU presentation",
                     "Use accelerated presentation where supported.",
                     Act::ConfigToggle("gpu"),
@@ -659,11 +690,83 @@ impl Ui {
                     None,
                     "Configure"
                 );
+                item!(
+                    "Seerr API key",
+                    "For discovery and requests. Stored encrypted per profile.",
+                    Act::EditSetting("seerr_key"),
+                    None,
+                    "Set key"
+                );
+                flush!();
+                y += 12;
+                self.settings_section(d, x, y, w, "Trakt");
+                y += 36;
+                item!(
+                    "Client ID",
+                    "Use your own Trakt app ID.",
+                    Act::EditSetting("trakt_id"),
+                    None,
+                    "Configure"
+                );
+                item!(
+                    "App secret",
+                    "Optional for clients that require it.",
+                    Act::EditSetting("trakt_secret"),
+                    None,
+                    "Configure"
+                );
+                let link = self.hub.services.link.clone();
+                item!(
+                    "Link account",
+                    if link.is_empty() {
+                        "Get a device code and approve it on Trakt."
+                    } else {
+                        &link
+                    },
+                    Act::Service("connect", Value::Null),
+                    None,
+                    "Connect"
+                );
+                item!(
+                    "Disconnect",
+                    "Remove the local Trakt session.",
+                    Act::Service("disconnect", Value::Null),
+                    None,
+                    "Unlink"
+                );
+                toggle!(
+                    "Scrobble playback",
+                    "Share play, pause and watched progress with Trakt.",
+                    Act::ConfigToggle("trakt_sync"),
+                    self.hub.enabled("trakt_sync")
+                );
+                flush!();
+                y += 12;
+                self.settings_section(d, x, y, w, "Playback activity");
+                y += 36;
                 toggle!(
                     "Discord Rich Presence",
                     "Share the title and pause state with the Discord desktop app.",
                     Act::ConfigToggle("discord"),
                     self.hub.enabled("discord")
+                );
+                toggle!(
+                    "Private activity",
+                    "Show only Fynvi and playback state in Discord.",
+                    Act::ConfigToggle("discord_private"),
+                    self.hub.enabled("discord_private")
+                );
+                toggle!(
+                    "Discord artwork",
+                    "Look up public posters via your configured Seerr server.",
+                    Act::ConfigToggle("discord_art"),
+                    self.hub.enabled("discord_art")
+                );
+                toggle!(
+                    "Windows media controls",
+                    "Show titles and artwork in Windows, including the lock screen.",
+                    Act::ConfigToggle("windows_media"),
+                    self.hub.enabled("windows_media")
                 );
             }
             Category::Server => {
@@ -736,7 +839,10 @@ impl Ui {
                 let current = format!("Fynvi {}", env!("CARGO_PKG_VERSION"));
                 let status = if self.settings_state.checking {
                     if self.settings_state.downloading {
-                        "Downloading and checking installer…".into()
+                        format!(
+                            "Downloading · {}%   /   SHA-256 verification follows",
+                            self.settings_state.percent
+                        )
                     } else {
                         "Checking GitHub for updates…".to_string()
                     }
@@ -756,6 +862,21 @@ impl Ui {
                         "Check now"
                     }
                 );
+                if self.settings_state.downloading {
+                    flush!();
+                    d.panel([x, y, w, 4], border(), 4);
+                    d.panel(
+                        [
+                            x,
+                            y,
+                            (w * self.settings_state.percent as i32 / 100).max(1),
+                            4,
+                        ],
+                        accent(),
+                        4,
+                    );
+                    y += 14;
+                }
                 if self.settings_state.update_available {
                     item!("Windows installer","Checked against GitHub’s SHA-256. Windows may warn about the unsigned publisher.",Act::DownloadUpdate,None,if self.settings_state.downloaded.is_some(){"Install"}else if self.settings_state.downloading{"Downloading…"}else{"Download"});
                     item!(
@@ -855,7 +976,10 @@ impl Ui {
     }
     unsafe fn settings_editor(&mut self, d: &Brush, x: i32, y: i32, w: i32) {
         let (title,description,hint)=match self.hub.editing.as_str(){
-            "seerr"=>("Seerr server","Enter the root URL of your Seerr instance.","https://seerr.example.org"),
+            "trakt_id"=>("Trakt client ID","Create a personal application at trakt.tv/oauth/applications. Changing ID unlinks Trakt.","Client ID"),
+"trakt_secret"=>("Trakt app secret","Only for your own app if required. Stored encrypted for this profile.","Leave blank to clear"),
+"seerr_key"=>("Seerr API key","Use a trusted HTTPS server. Your API key can grant administrator access.","Leave blank to remove the key"),
+"seerr"=>("Seerr server","Enter the root URL of your Seerr instance.","https://seerr.example.org"),
             _=>("Trusted update folder","Enter an absolute folder path for publisher-signed releases. Leave blank to disable.","C:\\Fynvi\\Releases"),
         };
         self.settings_heading(d, x, y, w, title, description);
@@ -957,9 +1081,17 @@ impl Ui {
             }
             Act::ConfigToggle(key) => {
                 self.hub.config[key] = json!(!self.hub.enabled(key));
-                if key == "discord" {
+                if let Some(d) = self.deck.as_mut() {
+                    if key == "windows_media" && !self.hub.enabled(key) {
+                        d.controls.transport = None;
+                    }
+                    if key == "trakt_sync" && !self.hub.enabled(key) {
+                        d.controls.trakt = None;
+                    }
+                }
+                if matches!(key, "discord" | "discord_private" | "discord_art") {
                     if let Some(d) = self.deck.as_mut() {
-                        d.sync_presence(self.hub.enabled(key));
+                        d.sync_presence(&self.hub);
                     }
                 }
                 self.hub.save();
@@ -968,7 +1100,19 @@ impl Ui {
                 self.settings_state.invalidate();
                 self.status.clear();
                 self.hub.editing = key.into();
+                SetWindowTextW(self.edits[0], w("").as_ptr());
+                SendMessageW(
+                    self.edits[0],
+                    0xcc,
+                    if matches!(key, "seerr_key" | "trakt_secret") {
+                        0x2022
+                    } else {
+                        0
+                    },
+                    0,
+                );
                 let hint = match key {
+                    "seerr_key" | "trakt_id" | "trakt_secret" => "Paste a new value",
                     "seerr" => "https://seerr.example.org",
                     _ => "Absolute folder path",
                 };
@@ -1002,23 +1146,34 @@ impl Ui {
                 if !self.settings_state.checking && self.settings_state.update_available =>
             {
                 if let Some(ref installer) = self.settings_state.downloaded {
+                    if MessageBoxW(GetParent(self.edits[0]),w("Close Fynvi and open the verified installer? Select Launch Fynvi at the end to restart.").as_ptr(),w("Install update").as_ptr(), MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES{return true}
                     if self.deck.is_some() {
                         self.hub.fx.toast("Close playback before installing");
                         return true;
                     }
                     self.settings_state.update_status = if installer.install().is_some() {
-                        "Setup opened. Close Fynvi before continuing."
+                        PostMessageW(GetParent(self.edits[0]), WM_CLOSE, 0, 0);
+                        "Setup opened."
                     } else {
                         "Setup did not start. Check again or view the release."
                     }
                     .into();
                 } else {
+                    self.settings_state.percent = 0;
                     self.settings_state.downloading = true;
                     self.settings_state.checking = true;
                     let serial = self.settings_state.serial;
                     let tx = self.tx.clone();
                     thread::spawn(move || {
-                        let _ = tx.send(Msg::Downloaded(serial, update::download()));
+                        let _ = tx.send(Msg::Downloaded(
+                            serial,
+                            update::download(|n, total| {
+                                let _ = tx.send(Msg::Progress(
+                                    serial,
+                                    n.saturating_mul(100) / total.max(1),
+                                ));
+                            }),
+                        ));
                     });
                 }
             }

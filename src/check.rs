@@ -485,10 +485,17 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             assert_eq!(
                 u.hits
                     .iter()
-                    .filter(|(_, a)| matches!(a,Act::Now(v) if txt(v,"Type")=="Episode"))
+                    .filter(|(r, a)| r[1] >= cards[0].0[1]
+                        && matches!(a,Act::Now(v) if txt(v,"Type")=="Episode"))
                     .count(),
                 2
             );
+            let resume = u.resume_item().unwrap();
+            assert!(!u
+                .hits
+                .iter()
+                .any(|(r, a)| r[1] < cards[0].0[1]
+                    && matches!(a,Act::Now(v) if v["Id"]==resume["Id"])));
         }
         if std::env::var_os("LUMA_PREVIEW").is_some() {
             dump(mem, width, height, "paired");
@@ -761,6 +768,13 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     assert!(u
         .hits
         .iter()
+        .any(|(_, a)| matches!(a, Act::EditSetting("seerr_key"))));
+    u.settings_state.scroll = u.settings_state.limit;
+    u.settings_state.target = u.settings_state.limit;
+    u.render(&Brush(mem), 936, 555);
+    assert!(u
+        .hits
+        .iter()
         .any(|(_, a)| matches!(a, Act::ConfigToggle("discord"))));
     u.action(Act::ConfigToggle("discord"));
     assert!(u.hub.enabled("discord"));
@@ -872,6 +886,26 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         .hits
         .iter()
         .any(|(_, a)| matches!(a,Act::Info(v) if v["Name"]=="Return")));
+    if std::env::var_os("LUMA_BENCH").is_some() {
+        let original = u.hub.data.take();
+        let ep = json!({"Type":"Episode","Id":"episode1","Name":"Return","Overview":"A sample episode description. ".repeat(8),"MediaStreams":[{"Type":"Video","Width":1920},{"Type":"Audio","Language":"eng"}],"ParentIndexNumber":2,"IndexNumber":1});
+        u.hub.data = json!({"episodes":vec![ep;500],"similar":[]});
+        u.render(&Brush(mem), 1440, 800);
+        GdiFlush();
+        let mut samples = Vec::new();
+        for _ in 0..36 {
+            let t = std::time::Instant::now();
+            u.render(&Brush(mem), 1440, 800);
+            GdiFlush();
+            samples.push(t.elapsed().as_micros());
+        }
+        samples.sort();
+        eprintln!(
+            "Series 500 episodes 1440x800 render microseconds median {} p95 {}",
+            samples[18], samples[34]
+        );
+        u.hub.data = original;
+    }
     let original = u.hub.data.clone();
     u.hub.data["episodes"] = Value::Array((0..=30).map(|n|json!({
         "Id":format!("ep{n}"),"Name":"Test episode","Type":"Episode","ParentIndexNumber":n,"IndexNumber":1
@@ -922,6 +956,25 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Play(0))));
     assert!(u.spotlight.is_none() && !u.preview.selected());
     assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Trailer)));
+    u.action(Act::Info(json!({"Type":"Episode","Id":"e15","Name":"Signal","SeriesId":"sample","SeriesName":"Example","ParentIndexNumber":8,"IndexNumber":15})));
+    u.render(&Brush(mem), 1180, 774);
+    assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::ViewSeason)));
+    u.action(Act::ViewSeason);
+    assert_eq!(u.hub.season, 8);
+    let mut eps = vec![json!({"Id":"old","ParentIndexNumber":1})];
+    eps.extend((1..=20).map(|n|json!({"Type":"Episode","Id":format!("e{n}"),"Name":"Signal","IndexNumber":n,"ParentIndexNumber":8})));
+    u.hub.data["episodes"] = json!(eps);
+    u.render(&Brush(mem), 1180, 774);
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a,Act::Info(v) if v["Id"]=="e15")));
+    assert!(!u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a,Act::Info(v) if v["Id"]=="old")));
+    u.action(Act::Back);
+    assert_eq!(u.detail.as_ref().unwrap()["Id"], "e15");
     SelectObject(mem, old);
     DeleteObject(bitmap);
     DeleteDC(mem);

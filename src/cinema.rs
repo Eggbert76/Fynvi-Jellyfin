@@ -110,6 +110,11 @@ impl Ui {
         let mut list = vec![
             ("Surprise me   ›".into(), Act::Pick("surprise")),
             ("Watchlist".into(), Act::Option(2, String::new())),
+            (
+                "Seerr discovery   ›".into(),
+                Act::Service("seerr", Value::Null),
+            ),
+            ("Trakt   ›".into(), Act::Service("trakt", Value::Null)),
             ("Profiles   ›".into(), Act::Pick("profiles")),
             (
                 (if self.hub.config["cinema"] == true {
@@ -131,7 +136,9 @@ impl Ui {
         .iter()
         .enumerate()
         {
-            list.push((name.to_string(), Act::Option(i + 3, String::new())))
+            if i >= 2 {
+                list.push((name.to_string(), Act::Option(i + 3, String::new())))
+            }
         }
         if let Some(v) = self.resume_item() {
             list.insert(

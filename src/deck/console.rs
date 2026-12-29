@@ -298,7 +298,7 @@ impl Deck {
         self.console.offset = 0;
         self.console.keyboard = false;
     }
-    fn rate(&self) -> f64 {
+    pub(super) fn rate(&self) -> f64 {
         [1., 1.25, 1.5, 1.75, 2., 0.5, 0.75][self.controls.rate]
     }
     fn choices(&self, audio: bool) -> Vec<Track> {
@@ -457,8 +457,12 @@ impl Deck {
             return;
         };
         if let Some(track) = self.choices(audio).get(i) {
-            if !audio
-                && track.id > 0
+            if !audio && track.id == 0 {
+                if let Some(tx) = &self.console.updates {
+                    let _ = tx.send(Msg::TrackChoice(false, "off".into()));
+                }
+            }
+            if track.id > 0
                 && !track.language.is_empty()
                 && track.language.len() <= 8
                 && track
@@ -467,7 +471,7 @@ impl Deck {
                     .all(|c| c.is_ascii_alphabetic() || c == '-')
             {
                 if let Some(tx) = &self.console.updates {
-                    let _ = tx.send(Msg::SubtitleChoice(track.language.clone()));
+                    let _ = tx.send(Msg::TrackChoice(audio, track.language.clone()));
                 }
             }
             let _ = self.tx.send(format!(
@@ -1347,6 +1351,23 @@ mod tests {
             .unwrap();
             set_accent(3);
             d.ready = true;
+            d.controls.skip = vec![
+                json!({"StartTicks":0,"EndTicks":100000000,"Type":"Intro"}),
+                json!({"StartTicks":100000000,"EndTicks":200000000,"Type":"Outro"}),
+            ];
+            d.pos = 1;
+            d.paused = false;
+            d.auto_skip(false, true);
+            assert!(d.controls.skipped.is_empty());
+            d.auto_skip(true, false);
+            d.auto_skip(true, false);
+            assert_eq!(port.commands.try_recv().unwrap(), "seek 10 absolute");
+            assert!(port.commands.try_recv().is_err());
+            d.pos = 100000000;
+            d.auto_skip(true, true);
+            assert_eq!(port.commands.try_recv().unwrap(), "seek 20 absolute");
+            d.controls.skip.clear();
+            d.ready = true;
             d.paused = true;
             assert!(finishes(0).is_none());
             assert_eq!(finishes(36000000000).unwrap().len(), 5);
@@ -1502,6 +1523,12 @@ mod tests {
                 );
             }
             assert!(!d.point(d.pointer) && d.hidden);
+            let paused = d.paused;
+            d.paused = false;
+            assert!(d.quiet_playback());
+            d.paused = true;
+            assert!(!d.quiet_playback());
+            d.paused = paused;
             assert!(d.point((400, 200)) && !d.hidden);
             d.frame -= Duration::from_millis(210);
             d.tick();

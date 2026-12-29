@@ -387,6 +387,7 @@ pub unsafe fn launch() {
         let u = &mut guard.ui;
         let mut draw = true;
         let mut banner = false;
+        let previous_dock = u.deck.as_ref().and_then(deck::Deck::dock_bounds);
         let was_docked = u.deck.as_ref().is_some_and(|d| d.docked);
         if m.hwnd != h && u.web_home.is_some() && !(m.message == WM_KEYDOWN && m.wParam == 117) {
             drop(guard);
@@ -814,6 +815,7 @@ pub unsafe fn launch() {
             draw = true;
         }
         if IsWindow(h) != 0 {
+            guard.restore_exposed(h, previous_dock);
             // Keep animations and playback responsive, but reduce idle wakeups.
             let ui = &guard.ui;
             let moving = IsIconic(h) == 0
@@ -852,6 +854,8 @@ pub unsafe fn launch() {
                 }
             } else if ui.scrolling() {
                 10 // Older Windows / unavailable high-resolution timer.
+            } else if ui.deck.as_ref().is_some_and(deck::Deck::quiet_playback) {
+                33
             } else if fast {
                 10
             } else if ui.busy {
@@ -988,7 +992,7 @@ struct View {
     native_failed: bool,
 }
 impl View {
-    unsafe fn gpu(&mut self, h: HWND) -> bool {
+    unsafe fn gpu(&mut self, h: HWND, mut rows: i32) -> bool {
         let size = self.buffer.rendered;
         if !self.ui.hub.enabled("gpu")
             || self.desktop.failed
@@ -1004,12 +1008,11 @@ impl View {
         if self.desktop.gpu.as_ref().is_none_or(|g| g.size != size) {
             self.desktop.gpu = None;
             self.desktop.gpu = desktop::Gpu::new(h, size).ok();
+            rows = size.1;
         }
-        let ok = self
-            .desktop
-            .gpu
-            .as_ref()
-            .is_some_and(|g| g.display(self.buffer.bits, (self.buffer.capacity.0 * 4) as u32));
+        let ok = self.desktop.gpu.as_ref().is_some_and(|g| {
+            g.display(self.buffer.bits, (self.buffer.capacity.0 * 4) as u32, rows)
+        });
         if !ok {
             self.desktop.gpu = None;
             self.desktop.failed = true;
@@ -1018,23 +1021,60 @@ impl View {
     }
     unsafe fn redraw_banner(&mut self, h: HWND) {
         let u = &mut self.ui;
-        if let Some((r, v, index, count)) = u.spotlight.clone() {
+        if let Some((r, v, index, count)) = u
+            .spotlight
+            .as_mut()
+            .map(|(r, v, i, c)| (*r, v.take(), *i, *c))
+        {
             let n = u.hits.len();
             let [x, y, a, b] = r;
             let brush = Brush(self.buffer.dc);
             u.banner(&brush, r, &v, index, count);
+            if let Some(s) = &mut u.spotlight {
+                s.1 = v;
+            }
             if count > 0 {
                 u.navigation(&brush, a, &Page::Home);
             }
             u.hits.truncate(n);
             u.draw_focus(&Brush(self.buffer.dc), a, self.buffer.rendered.1);
             caption(h, self.buffer.dc, a);
-            if self.gpu(h) {
+            // The persistent bitmap already holds the unchanged library below the banner.
+            if self.gpu(h, (y + b).max(80)) {
                 return;
             }
             let dc = GetDC(h);
             let top = y.max(0);
             BitBlt(dc, x, top, a, b + y - top, self.buffer.dc, x, top, SRCCOPY);
+            ReleaseDC(h, dc);
+        }
+    }
+    // Moving the video child can trigger a synchronous WM_PAINT while View
+    // is borrowed. Restore the exposed library from the last complete frame.
+    unsafe fn restore_exposed(&self, h: HWND, previous: Option<Box4>) {
+        let Some([x, y, w, height]) = previous else {
+            return;
+        };
+        if self.ui.deck.as_ref().and_then(deck::Deck::dock_bounds) == previous {
+            return;
+        }
+        let (bw, bh) = self.buffer.rendered;
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + height,
+        };
+        // WS_CLIPCHILDREN excludes the new video region, including its curved edges.
+        let dc = GetDC(h);
+        if dc.is_null()
+            || x + w > bw
+            || y + height > bh
+            || BitBlt(dc, x, y, w, height, self.buffer.dc, x, y, SRCCOPY) == 0
+        {
+            InvalidateRect(h, &rect, 0);
+        }
+        if !dc.is_null() {
             ReleaseDC(h, dc);
         }
     }
@@ -1108,7 +1148,8 @@ impl View {
             DeleteObject(brush);
             return;
         }
-        if force || buf.rendered != (w, height) {
+        let redraw = force || buf.rendered != (w, height);
+        if redraw {
             u.render(&Brush(buf.dc), w, height);
             if u.spotlight.is_none() && u.preview.selected() {
                 u.preview.clear()
@@ -1125,11 +1166,14 @@ impl View {
             caption(h, buf.dc, w);
             buf.rendered = (w, height);
         }
-        if !self.gpu(h) {
+        // Exposure paints can reuse the uploaded frame. gpu() forces a full upload on resize or device creation.
+        if !self.gpu(h, if redraw { height } else { 0 }) {
             BitBlt(dc, 0, 0, w, height, self.buffer.dc, 0, 0, SRCCOPY);
         }
         if let Some(deck) = self.ui.deck.as_mut().filter(|d| d.docked) {
+            let old = deck.dock_bounds();
             deck.draw_docked(h, w, height);
+            self.restore_exposed(h, old);
         }
     }
 }

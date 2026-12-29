@@ -277,6 +277,16 @@ pub fn play(api: Api, item: Value, start: i64, port: Option<deck::Port>) -> Res<
             media.session.clone(),
             media.method,
         );
+        if let Some(tx) = &notify {
+            let _ = tx.send(Msg::Method(
+                match method {
+                    "DirectPlay" => "Direct Play",
+                    "DirectStream" => "Remux",
+                    _ => "Transcoding",
+                }
+                .into(),
+            ));
+        }
         ACTIVE_REPORTS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         thread::spawn(move || {
             struct Worker;
@@ -671,6 +681,7 @@ unsafe fn run(
                     result
                 };
                 let mut tracks = vec![];
+                let mut audio_id = None;
                 let mut preferred: Option<(i32, i64)> = None;
                 for i in 0..prop("track-list/count")
                     .parse::<usize>()
@@ -681,6 +692,13 @@ unsafe fn run(
                     let kind = val("type");
                     if matches!(kind.as_str(), "audio" | "sub") {
                         if let Ok(id) = val("id").parse::<i64>() {
+                            if kind == "audio"
+                                && !p.audio_language.is_empty()
+                                && audio_id.is_none()
+                                && val("lang").eq_ignore_ascii_case(&p.audio_language)
+                            {
+                                audio_id = Some(id);
+                            }
                             if kind == "sub" && p.subtitles {
                                 let lang = val("lang");
                                 let wanted = &p.subtitle_language;
@@ -705,6 +723,13 @@ unsafe fn run(
                         }
                     }
                 }
+                if let Some(id) = audio_id {
+                    let id = CString::new(id.to_string()).unwrap();
+                    command(
+                        h,
+                        [c"set".as_ptr(), c"aid".as_ptr(), id.as_ptr(), null()].as_ptr(),
+                    );
+                }
                 if let Some((_, id)) = preferred {
                     let id = CString::new(id.to_string()).unwrap();
                     command(
@@ -713,9 +738,13 @@ unsafe fn run(
                     );
                 }
                 let stats = format!(
-                    "{} x {}    {}   {} fps    {}    {}",
+                    "{} x {}    {}   {}   {} fps    {}    {}",
                     prop("width"),
                     prop("height"),
+                    match prop("video-params/gamma").as_str() {
+                        "pq" | "hlg" | "st2084" => "HDR",
+                        _ => "",
+                    },
                     prop("video-format"),
                     prop("container-fps"),
                     prop("audio-codec-name"),

@@ -9,6 +9,7 @@ pub struct Port {
     pub wid: usize,
     pub subtitles: bool,
     pub subtitle_language: String,
+    pub audio_language: String,
     pub commands: Receiver<String>,
     pub updates: Sender<Msg>,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -134,6 +135,7 @@ impl Deck {
                 wid: host as usize,
                 subtitles: true,
                 subtitle_language: "eng".into(),
+                audio_language: String::new(),
                 commands,
                 updates,
                 cancel,
@@ -295,6 +297,20 @@ impl Deck {
             return true;
         }
         header_hidden
+    }
+    // mpv presents its own video frames. With no visible overlay, progress
+    // reports need to refresh state but don't need to repaint the window.
+    pub fn quiet_playback(&self) -> bool {
+        self.ready
+            && self.hidden
+            && self.slide_phase == 0.
+            && self.header_alpha == 0
+            && !self.paused
+            && !self.docked
+            && self.controls.mini.is_none()
+            && self.console.panel.is_none()
+            && self.console.drag == 0
+            && !self.closing
     }
     pub unsafe fn tick(&mut self) -> bool {
         if self
@@ -464,14 +480,19 @@ impl Deck {
 pub struct Controls {
     preview: overlay::Pane,
     chapters: Vec<(i64, String)>,
+    chapter_art: Vec<(i64, i64)>,
     rate: usize,
     delay: i32,
     sleep: Option<std::time::Instant>,
     pub next: Option<Value>,
     pub ended: bool,
     pub skip: Vec<Value>,
+    skipped: Vec<i64>,
+    pub series: String,
     pub tracks: Vec<Track>,
     pub stats: String,
+    pub method: String,
+    pub trakt: Option<Sender<(bool, f64)>>,
     info: bool,
     mini: Option<WINDOWPLACEMENT>,
     id: String,
@@ -481,24 +502,51 @@ pub struct Controls {
     sheet: Option<(i64, Image)>,
     loading: Option<i64>,
     last_click: Option<(std::time::Instant, i32, i32)>,
-    pub presence: Option<Sender<bool>>,
+    pub presence: Option<Sender<Value>>,
+    pub transport: Option<Sender<transport::Event>>,
+    pub art: String,
+    pub last_rpc: Option<std::time::Instant>,
 }
 impl Deck {
-    pub fn sync_presence(&mut self, enabled: bool) {
-        if !enabled || !self.ready || self.closing {
+    pub fn sync_presence(&mut self, hub: &hub::Hub) {
+        if !hub.enabled("discord") || !self.ready || self.closing {
             self.controls.presence = None;
             return;
         }
-        if let Some(tx) = &self.controls.presence {
-            if tx.send(self.paused).is_ok() {
-                return;
-            }
+        self.controls.last_rpc = Some(std::time::Instant::now());
+        let title = if self.episode_title.is_empty() {
+            &self.name
+        } else {
+            &self.pause.display
+        };
+        let data = desktop::activity(
+            title,
+            &self.episode_title,
+            self.paused,
+            self.pos,
+            self.duration,
+            self.rate(),
+            if hub.enabled("discord_art") {
+                &self.controls.art
+            } else {
+                ""
+            },
+            hub.enabled("discord_private"),
+        );
+        if self
+            .controls
+            .presence
+            .as_ref()
+            .is_some_and(|tx| tx.send(data.clone()).is_ok())
+        {
+            return;
         }
-        self.controls.presence = Some(crate::desktop::presence(self.name.clone(), self.paused));
+        self.controls.presence = Some(desktop::presence(data));
     }
     pub fn prepare(&mut self, v: &Value, api: Api, tx: Sender<Msg>) {
         let id = txt(v, "Id").to_owned();
         self.controls.id = id.clone();
+        self.controls.series = txt(v, "SeriesId").into();
         self.pause.overview = txt(v, "Overview").to_owned();
         self.pause.display = if txt(v, "SeriesName").is_empty() {
             txt(v, "Name")
@@ -558,6 +606,15 @@ impl Deck {
             return;
         }
         if let Some(items) = value["chapters"].as_array() {
+            self.controls.chapter_art = items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    let start = c["StartPositionTicks"].as_i64()?;
+                    (start >= 0 && !txt(c, "ImageTag").is_empty()).then_some((start, i as i64))
+                })
+                .collect();
+            self.controls.chapter_art.sort_unstable();
             self.controls.chapters = items
                 .iter()
                 .enumerate()
@@ -596,8 +653,24 @@ impl Deck {
             self.controls.loading = None;
             if let Some(img) = Image::decode(b, false) {
                 self.controls.sheet = Some((n, img))
+            } else if n < 0 {
+                self.controls.chapter_art.retain(|(_, idx)| *idx != -n - 1);
             } else {
                 self.controls.tiles = Value::Null
+            }
+        }
+    }
+    pub fn auto_skip(&mut self, intro: bool, credits: bool) {
+        if self.paused || self.closing || !self.ready || !(intro || credits) {
+            return;
+        }
+        if let Some((kind, end)) = self.segment() {
+            if ((intro && kind == "Intro") || (credits && kind == "Credits"))
+                && !self.controls.skipped.contains(&end)
+                && (self.duration <= 0 || end <= self.duration.saturating_add(10_000_000))
+            {
+                self.controls.skipped.push(end);
+                let _ = self.tx.send(format!("seek {} absolute", end as f64 / 1e7));
             }
         }
     }
@@ -605,7 +678,9 @@ impl Deck {
         self.controls.skip.iter().find_map(|s| {
             let end = num(s, "EndTicks");
             let kind = txt(s, "Type");
-            (self.pos >= num(s, "StartTicks")
+            (s["StartTicks"]
+                .as_i64()
+                .is_some_and(|start| start >= 0 && self.pos >= start)
                 && self.pos < end
                 && matches!(kind, "Intro" | "Outro" | "Recap" | "Credits"))
             .then(|| {
@@ -662,6 +737,36 @@ impl Deck {
     unsafe fn thumbnail(&mut self, dc: HDC, ticks: i64, dest: Box4) -> bool {
         let t = &self.controls.tiles;
         let Some((page, col, row)) = tile(t, ticks) else {
+            // Negative sheet numbers reserve a separate namespace for chapter stills.
+            let Some(&(_, index)) = self
+                .controls
+                .chapter_art
+                .iter()
+                .rev()
+                .find(|(start, _)| *start <= ticks)
+            else {
+                return false;
+            };
+            let page = -index - 1;
+            if let Some((_, img)) = self.controls.sheet.as_ref().filter(|s| s.0 == page) {
+                img.show(dc, dest);
+                return true;
+            }
+            if self.controls.loading.is_none() {
+                if let (Some(api), Some(tx)) =
+                    (self.controls.api.clone(), self.controls.events.clone())
+                {
+                    self.controls.loading = Some(page);
+                    let id = self.controls.id.clone();
+                    thread::spawn(move || {
+                        let path = format!(
+                            "/Items/{}/Images/Chapter/{index}?maxWidth=384&quality=85",
+                            enc(&id)
+                        );
+                        let _ = tx.send(Msg::Sheet(id, page, hub::artwork(&api, &path)));
+                    });
+                }
+            }
             return false;
         };
         let (w, h) = (num(t, "Width"), num(t, "Height"));

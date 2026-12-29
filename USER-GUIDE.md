@@ -1,4 +1,30 @@
-# Fynvi 3.2.2 — User guide
+# Fynvi 4.1.1 — User guide
+
+## Connected
+
+Open **Settings > Integrations**. The service switches apply across profiles on this Windows account. Keys and Trakt sessions are encrypted with Windows DPAPI and stored separately per Jellyfin server and user. Use a trusted HTTPS address for Seerr. Anyone using the same Windows login and saved profile may use its connected services.
+
+**Seerr** — Save the server URL, then enter the API key from your Seerr settings. A server API key can carry administrative permissions. Only configure it on a trusted PC. Changing the URL requires re-entering the key. To remove it, save a blank key. Open Explore > Seerr discovery for trending titles or request status. For search, type a title in Fynvi's search box and open Explore > Seerr discovery. Selecting a matching Jellyfin title opens its details. For missing titles, choose a film or season and confirm the request. The web view remains available.
+
+**Trakt** — Register your own application at https://trakt.tv/oauth/applications and save its client ID locally. Use the optional app secret field only if required by your own application. Choose Connect, visit the Trakt activation address displayed beside the code and approve access. Explore > Trakt offers the watchlist and film and series recommendations. A missing title can go through Seerr if configured. Scrobble playback is optional and starts with the next video. It uses provider IDs and sends play, pause and stop progress. Existing history is not imported. Disconnect clears the local token. Revoke access on Trakt to invalidate authorisation remotely.
+
+**Discord** — Private activity hides titles, episode details, timing and artwork. Public poster lookup requires the Discord artwork switch and Seerr. Fynvi sends a public TMDB poster address to Discord. It never sends a Jellyfin artwork URL. Timing refreshes on pause, resume and periodically during playback.
+
+**Windows** — Enable Windows media controls before starting playback to expose the title and artwork to system media surfaces. Windows determines where these appear. Play, pause, fast-forward and rewind are supported. Press I inside Fynvi to inspect playback method, resolution and HDR information where available.
+
+**Appearance** — Artwork accents follow the poster palette when ambient lighting is available. Reduced motion skips the poster animation and corner easing. Drag an empty area of the in-app mini-player and release to dock it. The external always-on-top window remains freely positioned.
+
+**Updates** — Download progress is shown under Updates & support. After verification, choose Install and confirm to close Fynvi. Leave Launch Fynvi selected at the end of setup to reopen it.
+
+## Immersion
+
+Use the play button on a Continue watching card to resume that specific title. Ctrl+R resumes the first unfinished item. The Play button on a series identifies the episode used for its format badges. Jellyfin supplies the metadata, so some badges may be absent.
+
+In **Settings > Playback**, enable **Skip intros** or **Skip credits** to jump to the end of marked segments once per playback. Rewind to revisit them. **Automatic cinema mode** opens videos in fullscreen. These three switches start off. **Remember series languages** starts on and remembers manual choices from the audio and subtitle menus, including subtitles off. Available languages depend on each episode.
+
+Fynvi stores Windows-encrypted snapshots of Home and the first Movies, Series and Favourites pages in the profile's Library-v4 folder. Each snapshot is used for up to 24 hours and refreshed from Jellyfin as you browse. The saved list can be out of date. Press F5 to retry a failed refresh. Playback still requires your server. Close Fynvi and remove Library-v4 to clear these snapshots.
+
+The last three eligible title pages stay in memory for up to five minutes. Switching profiles clears this history. Very large series with over 600 episodes are excluded.
 
 ## Cinema
 
@@ -14,7 +40,7 @@ During playback press T or open Audio or Subtitles and select Tools. Change spee
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-3.2.2-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-4.1.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 

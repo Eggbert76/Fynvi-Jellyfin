@@ -52,6 +52,11 @@ fn unwatched_counts_are_user_specific_and_only_for_series_or_seasons() {
     }
 }
 pub enum Msg {
+    Poster(u64, String),
+    Link(u64, String),
+    Service(u64, u64, Res<services::Reply>),
+    Progress(u64, usize),
+    Method(String),
     Downloaded(u64, Option<update::Download>),
     DashboardAccess(u64, Res<bool>),
     PublicUpdate(u64, Res<(String, bool)>),
@@ -59,12 +64,13 @@ pub enum Msg {
     Changed(String, String, context::Command, Res<()>),
     PauseLogo(String, Vec<u8>),
     Tracks(Vec<deck::Track>, String),
-    SubtitleChoice(String),
+    TrackChoice(bool, String),
     Mixer(i32, bool, i64, i64),
     Ended,
     PlaybackData(String, Value),
     Sheet(String, i64, Vec<u8>),
     More(u64, Value),
+    Snapshot(u64, Vec<Section>),
     Discover(u64, Vec<Section>),
     Fav(u64, String, Res<bool>),
     Surprise(u64, Option<Value>),
@@ -78,6 +84,7 @@ pub enum Msg {
 }
 #[derive(Clone)]
 pub enum Act {
+    Service(&'static str, Value),
     Option(usize, String),
     Pick(&'static str),
     Filter(&'static str, String),
@@ -112,6 +119,7 @@ pub enum Act {
     Tab(usize),
     More(usize),
     Season,
+    ViewSeason,
     SaveTitle,
     Favourite,
     WebHome,
@@ -283,8 +291,11 @@ impl Ui {
         self.hub.ctx.queue.clear();
         self.hub.pending = None;
         self.hub.history.clear();
+        self.hub.recent_details.clear();
         self.hub.data = Value::Null;
         self.hub.serial = self.hub.serial.wrapping_add(1);
+        self.hub.services.reset();
+        SendMessageW(self.edits[0], 0xcc, 0, 0);
         self.hub.editing.clear();
         self.hub.seerr = false;
         self.spotlight = None;
@@ -336,9 +347,11 @@ impl Ui {
         self.art.retain(|_, img| img.is_some());
         self.status = "Loading from Jellyfin…".into();
         self.target = self.scroll;
+        self.limit = self.scroll.max(self.limit);
+        self.scroll_motion.reset(self.scroll);
         self.hub.serial += 1;
         self.hub.history.clear();
-        self.hub.data = Value::Null;
+        self.hub.retain_detail();
         self.reels.clear();
         self.sections.clear();
         self.detail = None;
@@ -347,11 +360,17 @@ impl Ui {
         let recent = self.hub.config["spotlights"][hub::key(&api)].clone();
         let randomise = self.prefs[1] && matches!(page, Page::Home);
         thread::spawn(move || {
+            if let Some(rows) = cache::read(&api, &page) {
+                let _ = tx.send(Msg::Snapshot(generation, rows));
+            }
             let data = if randomise {
                 api.home_with_spotlight(&recent)
             } else {
                 api.page(&page)
             };
+            if let Ok(rows) = &data {
+                cache::write(&api, &page, rows);
+            }
             let _ = tx.send(Msg::Data(generation, data));
         });
     }
@@ -589,6 +608,10 @@ impl Ui {
             }
             return;
         }
+        if let Act::Service(k, v) = act {
+            self.service_action(k, v);
+            return;
+        }
         if self.settings && self.settings_action(&act) {
             return;
         }
@@ -672,7 +695,8 @@ impl Ui {
             self.settings_state.invalidate();
         }
         match act {
-            Act::ServerActivity
+            Act::Service(..)
+            | Act::ServerActivity
             | Act::ActivityPopover
             | Act::Dashboard
             | Act::ActivityRefresh
@@ -709,6 +733,23 @@ impl Ui {
             }
             Act::Menu(v) => self.open_popup(v, self.mouse),
             Act::Info(v) => self.show_detail(v),
+            Act::ViewSeason => {
+                if let Some(ep) = self
+                    .detail
+                    .as_ref()
+                    .filter(|v| !txt(v, "SeriesId").is_empty())
+                {
+                    let series =
+                        json!({"Type":"Series","Name":ep["SeriesName"],"Id":ep["SeriesId"]});
+                    let season = ep["ParentIndexNumber"].as_i64().unwrap_or(-1);
+                    let id = txt(ep, "Id").to_owned();
+                    self.show_detail(series);
+                    self.hub.tab = 0;
+                    self.hub.season = season;
+                    self.hub.offset = 0;
+                    self.hub.locate_episode = Some(id);
+                }
+            }
             Act::Pick(k) => self.pick(k),
             Act::Filter(k, v) => self.set_filter(k, v),
             Act::Profile(id) => self.switch_profile(&id),
@@ -876,12 +917,21 @@ impl Ui {
                     self.offsets.clear();
                     self.stack.clear()
                 }
-                self.scroll = 0;
-                self.stack.push((page, 0));
+                self.scroll = match &page {
+                    Page::Browse(n, q, i) => self
+                        .stack
+                        .iter()
+                        .rev()
+                        .find(|(p, _)| matches!(p,Page::Browse(a,b,c) if a==n&&b==q&&c==i))
+                        .map_or(0, |s| s.1),
+                    _ => 0,
+                };
+                self.stack.push((page, self.scroll));
                 self.fetch()
             }
             Act::Back => {
                 if self.detail.take().is_some() {
+                    self.hub.retain_detail();
                     self.hub.serial += 1;
                     if let Some(old) = self.hub.history.pop() {
                         self.show_detail(old)
@@ -956,6 +1006,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             Act::Play(start) => {
                 if let (Some(a), Some(v)) = (self.api.clone(), self.detail.clone()) {
+                    self.cancel_load();
                     self.busy = true;
                     let (mut deck, mut port) =
                         match deck::Deck::open(GetParent(self.edits[0]), &v, start, tx.clone()) {
@@ -976,8 +1027,72 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     } else {
                         txt(&self.hub.config, "subtitle_memory").to_owned()
                     };
+                    if self.hub.enabled("series_tracks") && !txt(&v, "SeriesId").is_empty() {
+                        let pref = &self.hub.config["series_tracks_by_user"][hub::key(&a)]
+                            [txt(&v, "SeriesId")];
+                        port.audio_language = txt(pref, "audio").to_owned();
+                        if let Some(lang) = pref["sub"].as_str() {
+                            port.subtitles = lang != "off";
+                            port.subtitle_language = lang.into();
+                        }
+                    }
                     deck.prepare(&v, a.clone(), tx.clone());
+                    let is_ep = txt(&v, "Type") == "Episode";
+                    let poster_id = if is_ep && !txt(&v, "SeriesId").is_empty() {
+                        txt(&v, "SeriesId")
+                    } else {
+                        txt(&v, "Id")
+                    }
+                    .to_owned();
+                    if self.hub.enabled("windows_media") {
+                        let t = transport::start(
+                            GetParent(self.edits[0]),
+                            if is_ep {
+                                txt(&v, "SeriesName").into()
+                            } else {
+                                title(&v)
+                            },
+                            if is_ep { title(&v) } else { String::new() },
+                            deck.tx.clone(),
+                        );
+                        deck.controls.transport = Some(t.clone());
+                        let (api, id) = (a.clone(), poster_id.clone());
+                        thread::spawn(move || {
+                            let b = hub::artwork(
+                                &api,
+                                &format!(
+                                    "/Items/{}/Images/Primary?maxWidth=400&quality=88",
+                                    enc(&id)
+                                ),
+                            );
+                            if !b.is_empty() {
+                                let _ = t.send(transport::Event::Art(b));
+                            }
+                        });
+                    }
+                    if self.hub.enabled("discord")
+                        && self.hub.enabled("discord_art")
+                        && !self.hub.enabled("discord_private")
+                    {
+                        let (api, url, tx, g) = (
+                            a.clone(),
+                            txt(&self.hub.config, "seerr").to_string(),
+                            tx.clone(),
+                            self.gen,
+                        );
+                        thread::spawn(move || {
+                            if let Some(pic) = services::poster(&api, &url, &poster_id) {
+                                let _ = tx.send(Msg::Poster(g, pic));
+                            }
+                        });
+                    }
+                    if self.hub.enabled("trakt_sync") {
+                        deck.controls.trakt = Some(services::scrobble(a.clone(), v.clone()));
+                    }
                     window::frame_mode(GetParent(self.edits[0]), false);
+                    if self.hub.enabled("auto_cinema") {
+                        deck.key(70);
+                    }
                     self.deck = Some(deck);
                     thread::spawn(move || {
                         let _ = tx.send(Msg::Done(player::play(a, v, start, Some(port))));
@@ -1006,13 +1121,62 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             dirty = t.elapsed().subsec_millis() < 30;
         }
         while let Ok(msg) = self.rx.try_recv() {
+            let was_dirty = dirty;
             dirty = true;
             match msg {
-                Msg::SubtitleChoice(lang) => {
-                    self.hub.config["subtitle_memory"] = json!(lang);
-                    self.hub.save();
+                Msg::Poster(g, url) => {
+                    if self.gen == g {
+                        if let Some(d) = self.deck.as_mut() {
+                            d.controls.art = url;
+                            d.sync_presence(&self.hub);
+                        }
+                    }
+                }
+                Msg::Link(s, msg) => {
+                    if s == self.hub.services.serial {
+                        self.hub.services.link = msg;
+                    }
+                }
+                Msg::Service(g, s, reply) => {
+                    if self.gen == g
+                        && self.hub.services.request == s
+                        && self.deck.is_none()
+                        && !self.settings
+                        && self.web_home.is_none()
+                    {
+                        self.hub.fx.notice = None;
+                        match reply {
+                            Ok(services::Reply::Menu(rows)) => self.choices(rows),
+                            Ok(services::Reply::Open(item)) => self.show_detail(item),
+                            Ok(services::Reply::Text(t)) | Err(t) => self.hub.fx.toast(&t),
+                        }
+                    }
+                }
+                Msg::TrackChoice(audio, lang) => {
+                    if let (Some(d), Some(api)) = (&self.deck, &self.api) {
+                        let series = &d.controls.series;
+                        if self.hub.enabled("series_tracks") && !series.is_empty() {
+                            self.hub.config["series_tracks_by_user"][hub::key(api)]
+                                [series.as_str()][if audio { "audio" } else { "sub" }] =
+                                json!(lang);
+                            self.hub.save();
+                        } else if !audio && lang != "off" {
+                            self.hub.config["subtitle_memory"] = json!(lang);
+                            self.hub.save();
+                        }
+                    }
                 }
                 Msg::DashboardAccess(serial, result) => self.dashboard_result(serial, result),
+                Msg::Method(s) => {
+                    if let Some(d) = &mut self.deck {
+                        d.controls.method = s
+                    }
+                }
+                Msg::Progress(s, n) => {
+                    if s == self.settings_state.serial && self.settings_state.downloading {
+                        self.settings_state.percent = n.min(100);
+                    }
+                }
                 Msg::Downloaded(serial, file) => {
                     let s = &mut self.settings_state;
                     if serial == s.serial && s.downloading {
@@ -1098,6 +1262,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                 .insert(key.clone(), std::time::Instant::now());
                         }
                         self.art.insert(key, image);
+                        self.trim_art();
                         if self.scrolling() {
                             break;
                         }
@@ -1142,6 +1307,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         Err(e) => self.status = e,
                     }
                 }
+                Msg::Snapshot(g, rows) => {
+                    if g == self.gen && self.api.is_some() && self.busy && self.sections.is_empty()
+                    {
+                        self.busy = false;
+                        self.limit = self.limit.max(self.scroll);
+                        self.status.clear();
+                        self.sections = rows;
+                        self.feature = 0;
+                    }
+                }
                 Msg::Data(g, result) => {
                     if g != self.gen || self.api.is_none() {
                         continue;
@@ -1150,7 +1325,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.status.clear();
                     match result {
                         Ok(rows) => {
-                            if !style::reduced() && !self.settings && self.deck.is_none() {
+                            if self.sections.is_empty()
+                                && !style::reduced()
+                                && !self.settings
+                                && self.deck.is_none()
+                            {
                                 self.hub.fx.transition = Some(std::time::Instant::now());
                             }
                             self.sections = rows;
@@ -1186,8 +1365,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                 let g = self.gen;
                                 let mut api = api;
                                 api.cancel = self.load_cancel.clone();
+                                let library = self.hub.config["library"].clone();
                                 thread::spawn(move || {
                                     let _ = tx.send(Msg::Discover(g, api.discover(seed)));
+                                    cache::preload(&api, &library);
                                 });
                             }
                             if self.sections.iter().all(|s| s.1.is_empty()) {
@@ -1196,7 +1377,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         }
                         Err(e) => {
                             crate::diagnostics::event("connection_failed");
-                            self.status = e;
+                            if self.sections.is_empty() {
+                                self.status = e;
+                            } else {
+                                self.hub.fx.toast("Showing saved titles. F5 to retry.");
+                            }
                         }
                     }
                 }
@@ -1208,7 +1393,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Msg::Tracks(tracks, stats) => {
                     if let Some(d) = &mut self.deck {
                         d.controls.tracks = tracks;
-                        d.controls.stats = stats;
+                        d.controls.stats = format!("{}   ·   {}", d.controls.method, stats);
                     }
                 }
                 Msg::PlaybackData(id, data) => {
@@ -1238,10 +1423,33 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             d.duration = length
                         }
                         let changed = !d.ready || d.paused != paused;
+                        if !changed && d.quiet_playback() {
+                            dirty = was_dirty;
+                        }
                         d.paused = paused;
+                        if let Some(scrobble) = &d.controls.trakt {
+                            if d.duration > 0 {
+                                let _ =
+                                    scrobble.send((paused, 100. * pos as f64 / d.duration as f64));
+                            }
+                        }
                         d.ready = true;
+                        d.auto_skip(
+                            self.hub.enabled("auto_intro"),
+                            self.hub.enabled("auto_credits"),
+                        );
                         if changed {
-                            d.sync_presence(self.hub.enabled("discord"));
+                            if let Some(t) = &d.controls.transport {
+                                let _ = t.send(transport::Event::Pause(paused));
+                            }
+                        }
+                        if changed
+                            || (!paused
+                                && d.controls
+                                    .last_rpc
+                                    .is_some_and(|t| t.elapsed().as_secs() >= 15))
+                        {
+                            d.sync_presence(&self.hub);
                         }
                     }
                 }
@@ -1331,7 +1539,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         wide: bool,
         resume: bool,
     ) {
-        d.panel(r, PANEL, style::CARD_CORNER);
         let id = txt(v, "Id");
         let key = format!(
             "/Items/{}/Images/Primary?maxWidth={}&quality=88",
@@ -1344,6 +1551,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             || self.art_fades.contains_key(&key)
             || id.is_empty()
         {
+            d.panel(r, PANEL, style::CARD_CORNER);
             if !self.scrolling()
                 && !style::reduced()
                 && self.art.get(&key).is_none_or(Option::is_none)
@@ -1367,6 +1575,39 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     unsafe fn image(&mut self, d: &Brush, r: Box4, key: String) {
         self.card_image(d, r, key, false)
     }
+    // Budget both decoded originals and scaled card bitmaps. Keep the recent
+    // working set intact, including images awaiting their first paint.
+    fn trim_art(&mut self) {
+        const BUDGET: u64 = 256 * 1024 * 1024;
+        let mut bytes = 0u64;
+        let mut count = 0usize;
+        for image in self.art.values().flatten() {
+            bytes += image.pixel_bytes();
+            count += 1;
+        }
+        if bytes <= BUDGET && count <= 112 {
+            return;
+        }
+        let mut cold: Vec<_> = self
+            .art
+            .iter()
+            .filter_map(|(key, img)| {
+                let im = img.as_ref()?;
+                Some((im.last_used(), key.clone(), im.pixel_bytes()))
+            })
+            .collect();
+        cold.sort_unstable_by_key(|v| v.0);
+        for (stamp, key, size) in cold {
+            if (bytes <= BUDGET && count <= 104) || stamp.elapsed().as_millis() < 400 {
+                break;
+            }
+            self.art.remove(&key);
+            self.art_fades.remove(&key);
+            self.hub.fx.glows.remove(&key);
+            bytes -= size;
+            count -= 1;
+        }
+    }
     unsafe fn card_image(&mut self, d: &Brush, r: Box4, key: String, resume: bool) {
         if let Some(img) = self.art.get(&key) {
             if let Some(img) = img {
@@ -1379,21 +1620,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         if self.jobs >= 5 {
             return;
-        }
-        if self.art.len() > 110 {
-            let old: Vec<_> = self
-                .art
-                .keys()
-                .filter(|k| !k.contains("Backdrop"))
-                .take(45)
-                .cloned()
-                .collect();
-            for key in old {
-                self.art.remove(&key);
-            }
-            if self.art.len() > 110 {
-                self.art.clear()
-            }
         }
         let tx = self.tx.clone();
         let mut api = self.api.clone().unwrap();
@@ -1413,7 +1639,19 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             return;
         }
         self.spotlight = None;
-        d.panel([0, 0, width, height], BG, 0);
+        // On Home the composited hero covers the top of the window. Clear
+        // only the part below it once we know its exact visible bounds.
+        let defer_clear = self.api.is_some()
+            && self.hub.pending.is_none()
+            && self.web_home.is_none()
+            && !self.activity.open
+            && !self.settings
+            && self.detail.is_none()
+            && self.prefs[1]
+            && matches!(self.stack.last(), Some((Page::Home, _)));
+        if !defer_clear {
+            d.panel([0, 0, width, height], BG, 0);
+        }
         if let Some((v, t)) = &self.hub.pending {
             let v = v.clone();
             let t = *t;
@@ -1452,7 +1690,26 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 true,
                 false,
             );
-            d.label([x + 388, y + 60, 330, 130], &title(&v), 27, FG, true, false);
+            d.label(
+                [x + 388, y + 46, 330, 30],
+                txt(&v, "SeriesName"),
+                18,
+                DIM,
+                true,
+                false,
+            );
+            d.label([x + 388, y + 78, 330, 86], &title(&v), 26, FG, true, false);
+            let mins = num(&v, "RunTimeTicks") / 600000000;
+            if mins > 0 {
+                d.label(
+                    [x + 388, y + 170, 330, 28],
+                    &format!("{mins} min"),
+                    16,
+                    DIM,
+                    false,
+                    false,
+                );
+            }
             d.label(
                 [x, y + 224, 720, 80],
                 txt(&v, "Overview"),
@@ -1652,11 +1909,13 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let view = library
             .map(|n| txt(&self.hub.config["library"][n], "view").to_string())
             .unwrap_or_default();
-        if let Some(v) = self.detail.clone() {
+        if let Some(v) = self.detail.take() {
             let h = ((height - 80) * 60 / 100).clamp(266, 840);
             let y = 78;
             self.hero(d, [0, y, width, h], &v, height - y - h);
             self.extra_panel(d, &v, l, y + h + 12, span, height - y - h - 12);
+            ART_ACCENT.set(None);
+            self.detail = Some(v);
             if !self.status.is_empty() {
                 d.panel([l, y + h - 55, span, 55], PANEL, 14);
                 d.label(
@@ -1675,6 +1934,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             if home {
                 sections.sort_by_key(|s| style::home_row(&s.0, &self.hub.config).1);
             }
+            let mut covered = 0;
             if home && self.prefs[1] {
                 let features: Vec<_> = sections
                     .iter()
@@ -1721,9 +1981,13 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             self.preview.select(v);
                         }
                         self.banner(d, r, v, index, count);
+                        covered = yy + h;
                     }
                     yy += h;
                 }
+            }
+            if defer_clear && covered < height {
+                d.panel([0, covered, width, height - covered], BG, 0);
             }
             if let Some(name) = library {
                 if yy + 42 >= 77 {
@@ -1812,6 +2076,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         true,
                         false,
                     );
+
                     if home && max > 0 {
                         if begin > 0 {
                             self.icon_button(
@@ -1923,16 +2188,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                     let episode = txt(v, "Type") == "Episode";
                     if wide && !episode && v["BackdropImageTags"][0].is_string() {
-                        d.panel([x, y, cw, ch], PANEL, style::CARD_CORNER);
-                        self.card_image(
-                            d,
-                            [x, y, cw, ch],
-                            format!(
-                                "/Items/{}/Images/Backdrop/0?maxWidth=900&quality=88",
-                                enc(txt(v, "Id"))
-                            ),
-                            resume,
-                        )
+                        let key = format!(
+                            "/Items/{}/Images/Backdrop/0?maxWidth=900&quality=88",
+                            enc(txt(v, "Id"))
+                        );
+                        if !matches!(self.art.get(&key), Some(Some(_)))
+                            || self.art_fades.contains_key(&key)
+                        {
+                            d.panel([x, y, cw, ch], PANEL, style::CARD_CORNER);
+                        }
+                        self.card_image(d, [x, y, cw, ch], key, resume)
                     } else {
                         self.poster(d, [x, y, cw, ch], v, wide, resume)
                     }
@@ -2244,7 +2509,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 style::palette().1,
                 true,
             )
-        } else {
+        } else if self.detail.is_none() || self.settings || style::opaque() {
             d.panel([0, 0, width, 77], BG, 0);
         }
         let big = width >= 1800;
@@ -3040,8 +3305,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let img = a;
         let edge = x + a - img;
         let base_colour = style::palette().1;
-        d.panel([x, y, a, b], base_colour, 24);
-        let rect = [edge, y, img, b];
+        // Extend only the art behind navigation, keeping text below the controls.
+        let top_edge = if style::opaque() { y } else { 0 };
+        let art_h = b + y - top_edge;
+        d.panel([x, top_edge, a, art_h], base_colour, 0);
+        let rect = [edge - 16, top_edge, img + 32, art_h];
 
         let key = if v["BackdropImageTags"][0].is_string() {
             format!(
@@ -3081,20 +3349,23 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
             }
         }
+        if hue != base_colour && self.hub.enabled("dynamic_accent") {
+            ART_ACCENT.set(Some(style::mix(hue, FG, 52)));
+        }
         let color = style::mix(base_colour, hue, 34);
-        let shore = style::mix(base_colour, hue, 26);
+        let shore = style::mix(base_colour, hue, 32);
         self.image(d, rect, key);
         let saved = SaveDC(d.0);
-        let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 24, 24);
+        let clip = CreateRectRgn(x, top_edge, x + a, y + b);
         SelectClipRgn(d.0, clip);
         d.wash(
-            [edge, y, img * 86 / 100, b],
+            [edge, top_edge, img * 86 / 100, art_h],
             0xff000000 | color,
             color,
             false,
         );
         d.wash(
-            [edge, y, img * 70 / 100, b],
+            [edge, top_edge, img * 70 / 100, art_h],
             0xf8000000 | color,
             color,
             false,
@@ -3105,6 +3376,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             0xff000000 | shore,
             true,
         );
+        if top_edge < y {
+            let tint = style::mix(base_colour, hue, 7);
+            d.wash([x, 0, a, 192], 0xeb000000 | tint, tint, true);
+            d.wash([x, 0, a, 104], 0x73000000 | tint, tint, true);
+        }
         RestoreDC(d.0, saved);
         DeleteObject(clip);
         d.wash(
@@ -3115,7 +3391,17 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         );
         if ph > 0 {
             let px = x + inset;
-            let py = y + (b - ph) / 2;
+            let lift = self
+                .hub
+                .fx
+                .transition
+                .filter(|_| !style::reduced())
+                .map_or(0, |stamp| {
+                    (16. * (1. - stamp.elapsed().as_secs_f32() / 0.21)
+                        .clamp(0., 1.)
+                        .powi(3)) as i32
+                });
+            let py = y + (b - ph) / 2 + lift;
             if hue != base_colour {
                 for n in (1..=12).rev() {
                     let spread = n * (inset / 14).clamp(2, 5);
@@ -3126,7 +3412,19 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     );
                 }
             }
-            self.poster(d, [px, py, pw, ph], v, false, false);
+            let mut poster = [px, py, pw, ph];
+            if let (Some(src), Some(t)) = (
+                self.hub.origin,
+                self.hub.fx.transition.filter(|_| !style::reduced()),
+            ) {
+                let f = (1. - t.elapsed().as_secs_f32() / 0.21)
+                    .clamp(0., 1.)
+                    .powi(3);
+                for i in 0..4 {
+                    poster[i] += ((src[i] - poster[i]) as f32 * f).round() as i32;
+                }
+            }
+            self.poster(d, poster, v, false, false);
         }
         let fs = if big {
             76
@@ -3185,17 +3483,45 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let meta = top + th + 38;
         let btn = if big { 64 } else { 46 };
         let by = (y + b - 23 - btn).min(y + (b + maxh) / 2 - btn - 19);
-        let tags = badges(v);
+        let episode = if series {
+            self.hub.data["episodes"]
+                .as_array()
+                .and_then(|rows| {
+                    let regular =
+                        |v: &&Value| v["ParentIndexNumber"] != 0 && v["IsMissing"] != true;
+                    rows.iter()
+                        .filter(regular)
+                        .find(|v| pos(v) > 0)
+                        .or_else(|| {
+                            rows.iter()
+                                .filter(regular)
+                                .find(|v| v["UserData"]["Played"] != true)
+                        })
+                        .or_else(|| rows.iter().find(regular))
+                })
+                .cloned()
+        } else {
+            None
+        };
+        let mut tags = badges(v);
+        if let Some(e) = &episode {
+            let streams = json!({"MediaStreams":e["MediaStreams"]});
+            for tag in badges(&streams) {
+                if !tags.contains(&tag) {
+                    tags.push(tag)
+                }
+            }
+        }
         let mut cursor = left;
         let line = if big { 36 } else { 29 };
         let size = if big { 19 } else { 15 };
         for (tag, col) in &tags {
-            let len = (tag.chars().count() as i32 * size * 59 / 100 + 25).max(59);
+            let len = (d.label_width(tag, size, true) + 24).max(54);
             if cursor + len > left + width {
                 break;
             }
             let r = [cursor, meta, len, line];
-            d.soft_panel(r, 0xff000000 | style::mix(color, FG, 12), 14);
+            d.soft_panel(r, 0xff000000 | style::mix(color, FG, 14), line);
             d.label(r, tag, size, *col, true, true);
             cursor += len + 9;
         }
@@ -3246,26 +3572,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             return;
         }
         let p = pos(v);
-        let episode = if series {
-            self.hub.data["episodes"]
-                .as_array()
-                .and_then(|rows| {
-                    let regular =
-                        |v: &&Value| v["ParentIndexNumber"] != 0 && v["IsMissing"] != true;
-                    rows.iter()
-                        .filter(regular)
-                        .find(|v| pos(v) > 0)
-                        .or_else(|| {
-                            rows.iter()
-                                .filter(regular)
-                                .find(|v| v["UserData"]["Played"] != true)
-                        })
-                        .or_else(|| rows.iter().find(regular))
-                })
-                .cloned()
-        } else {
-            None
-        };
+
         let caption = if let Some(ref e) = episode {
             format!(
                 "{} S{:02} E{:02}",
@@ -3347,15 +3654,49 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 false,
             )
         }
+        if a >= 1000 && !ep {
+            let saved = self.api.as_ref().is_some_and(|api| {
+                self.hub.config["watchlist"][hub::key(api)]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|item| item["Id"] == v["Id"]))
+            });
+            let fav = v["UserData"]["IsFavorite"] == true;
+            let anchor = left + bw + if !series && p > 0 { 170 } else { 14 };
+            for (i, (label, active, act)) in [
+                (
+                    if saved { "On watchlist" } else { "+ Watchlist" },
+                    saved,
+                    Act::SaveTitle,
+                ),
+                (
+                    if fav { "Favourited" } else { "Favourite" },
+                    fav,
+                    Act::Favourite,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let w = if big { 172 } else { 140 };
+                let r = [anchor + i as i32 * (w + 10), by, w, btn];
+                style::glass(d, r, btn, inside(r, self.mouse) || active);
+                d.label(
+                    r,
+                    label,
+                    font,
+                    if active { accent() } else { FG },
+                    true,
+                    true,
+                );
+                self.hits.push((r, act));
+            }
+        }
         if ep && !txt(v, "SeriesId").is_empty() && a > 910 {
             self.button(
                 d,
                 [left + bw + if p > 0 { 170 } else { 15 }, by, 145, btn],
-                "All episodes",
-                Act::Go(Page::Series(
-                    txt(v, "SeriesId").into(),
-                    txt(v, "SeriesName").into(),
-                )),
+                "View season",
+                Act::ViewSeason,
                 false,
             );
         }

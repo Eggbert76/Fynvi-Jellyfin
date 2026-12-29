@@ -46,6 +46,9 @@ pub fn mix(a: u32, b: u32, f: u32) -> u32 {
     let m = |s: u32| ((((a >> s) & 255) * (100 - f) + ((b >> s) & 255) * f) / 100) << s;
     m(16) | m(8) | m(0)
 }
+const SPLASH_REVEAL_MS: u128 = 800;
+const SPLASH_TOTAL_MS: u128 = SPLASH_REVEAL_MS + 1600;
+
 #[derive(Default)]
 pub struct Effects {
     pub scroll_mark: Option<Instant>,
@@ -80,11 +83,20 @@ impl Effects {
                 self.tab_motion = None;
             }
         }
-        for (time, duration) in [
-            (&mut self.startup, 680),
-            (&mut self.transition, 210),
-            (&mut self.logo, 650),
-        ] {
+        if let Some(start) = self.startup {
+            let elapsed = start.elapsed().as_millis();
+            if reduced() || elapsed >= SPLASH_TOTAL_MS {
+                self.startup = None;
+                if !reduced() {
+                    self.transition = Some(Instant::now());
+                }
+                changed = true;
+            } else {
+                // Allow a final fully lit frame, then hold without animating.
+                changed |= elapsed < SPLASH_REVEAL_MS + 50;
+            }
+        }
+        for (time, duration) in [(&mut self.transition, 210), (&mut self.logo, 650)] {
             if time.is_some() {
                 changed = true;
                 if reduced() || time.unwrap().elapsed().as_millis() >= duration {
@@ -111,7 +123,7 @@ impl Effects {
         if let Some(t) = self.transition.filter(|_| !reduced()) {
             let v = (1. - t.elapsed().as_secs_f32() / 0.21).clamp(0., 1.);
             let c = ((v * v * (3. - 2. * v) * 158.) as u32) << 24 | palette().1;
-            d.wash([0, 78, w, h - 78], c, c, true);
+            d.wash([0, 0, w, h], c, c, true);
         }
         if let Some((s, t)) = &self.notice {
             let age = t.elapsed().as_secs_f32();
@@ -134,7 +146,7 @@ impl Effects {
 }
 pub unsafe fn splash(d: &Brush, w: i32, h: i32, t: Instant) {
     let p = palette();
-    let f = (t.elapsed().as_secs_f32() / 0.60).min(1.);
+    let f = (t.elapsed().as_secs_f32() * 1000. / SPLASH_REVEAL_MS as f32).min(1.);
     d.wash(
         [0, 0, w, h],
         0xff000000 | mix(p.1, p.4, 15),
@@ -166,7 +178,7 @@ pub unsafe fn splash(d: &Brush, w: i32, h: i32, t: Instant) {
     );
     d.label(
         [0, h / 2 + 76, w, 24],
-        "C I N E M A    /    3 . 2",
+        "I M M E R S I O N    /    4 . 0",
         13,
         mix(p.1, accent(), (f * f * 100.) as u32),
         true,
