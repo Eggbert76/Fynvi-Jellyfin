@@ -736,9 +736,6 @@ impl Deck {
             return;
         }
         let floating = true;
-        if self.full.is_none() {
-            self.slide_phase = 1.;
-        }
         let rise = self.reveal_height();
         let top = (b - rise - if rise > 0 { GLASS_GAP } else { 0 }).max(1);
         self.size = (a, top);
@@ -1312,6 +1309,29 @@ mod tests {
             d.draw(h, 1440, 800);
             GetClientRect(d.host, &mut video);
             assert_eq!(video.bottom, 800);
+            // Windowed playback must stay hidden through progress and resize redraws.
+            d.last -= Duration::from_secs(4);
+            assert!(d.tick() && d.hidden);
+            d.frame -= Duration::from_millis(120);
+            d.tick();
+            d.draw(h, 1440, 800);
+            assert!((1..BAR).contains(&d.reveal_height()));
+            d.frame -= Duration::from_millis(250);
+            d.tick();
+            for (w, hgt) in [(1440, 800), (1180, 720)] {
+                d.draw(h, w, hgt);
+                assert_eq!(d.size.1, hgt);
+                assert_eq!(
+                    GetWindowLongW(d.console.glass, GWL_STYLE) as u32 & WS_VISIBLE,
+                    0
+                );
+            }
+            assert!(!d.point(d.pointer) && d.hidden);
+            assert!(d.point((400, 200)) && !d.hidden);
+            d.frame -= Duration::from_millis(210);
+            d.tick();
+            d.draw(h, 1180, 720);
+            assert_eq!(d.size.1, 720 - BAR - GLASS_GAP);
             d.finish();
             DestroyWindow(h);
             windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);

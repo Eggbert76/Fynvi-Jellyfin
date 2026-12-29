@@ -319,7 +319,6 @@ impl Deck {
             self.key(32);
             return true;
         }
-        let floating = self.full.is_some() || self.controls.mini.is_some();
         let mut changed = header_changed
             | self.pause.step(
                 self.paused
@@ -327,22 +326,22 @@ impl Deck {
                     && self.controls.mini.is_none()
                     && (cfg!(test) || self.last.elapsed().as_secs() >= 3),
             );
-        {
+        let pointer_over_video = {
             // Native video children sometimes receive movement instead of the root.
             let parent = GetParent(self.host);
             let mut pt = POINT::default();
-            if GetForegroundWindow() == parent
+            let over = GetForegroundWindow() == parent
                 && GetCursorPos(&mut pt) != 0
                 && ScreenToClient(parent, &mut pt) != 0
                 && pt.x >= 0
                 && pt.y >= 0
                 && pt.x < self.video_size.0
-                && pt.y < self.video_size.1
-                && self.pointer != (pt.x, pt.y)
-            {
+                && pt.y < self.video_size.1;
+            if over && self.pointer != (pt.x, pt.y) {
                 changed |= self.point((pt.x, pt.y));
             }
-        }
+            over
+        };
         if self.paused && !self.hidden && self.clock_refresh.elapsed().as_secs() >= 1 {
             self.clock_refresh = std::time::Instant::now();
             changed = true;
@@ -353,17 +352,14 @@ impl Deck {
             changed = true;
         }
         self.skipping = skip;
-        let idle = floating
-            && self.ready
+        let idle = self.ready
             && self.console.panel.is_none()
             && self.console.drag == 0
             && self.last.elapsed().as_millis() >= 2600;
         if idle != self.hidden {
             self.hidden = idle;
             self.frame = std::time::Instant::now();
-            if idle {
-                SetCursor(null_mut());
-            } else {
+            if !idle && pointer_over_video {
                 SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
             }
             changed = true;
@@ -377,20 +373,17 @@ impl Deck {
             } else {
                 1.
             }
-        } else if !floating {
-            1.
         } else if idle {
             (previous - dt / 0.24).max(0.)
         } else {
             (previous + dt / 0.19).min(1.)
         };
-        if self.hidden && GetForegroundWindow() == GetParent(self.host) {
+        if self.hidden && pointer_over_video {
             SetCursor(null_mut());
         }
         // Move the cached child surface during the tween. Paint fresh content
         // on first reveal, input, new playback data and at either endpoint.
         if !changed
-            && floating
             && previous != self.slide_phase
             && self.slide_phase > 0.
             && self.slide_phase < 1.

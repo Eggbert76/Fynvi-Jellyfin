@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.6
+
+- Windowed playback controls now slide out of view after 2.6 seconds of inactivity, just like fullscreen. Move the mouse to bring them back. Open track menus and active slider drags keep the bar visible.
+
 ## 3.1.5
 
 - Series posters show a blue badge with the signed-in user's unwatched episode count when Jellyfin supplies it. Larger counts expand to fit. Fully watched titles keep their existing tick.
