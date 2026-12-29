@@ -418,6 +418,9 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             u.scroll = 0;
         }
     }
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        u.preview.demo_frame(&u.sky);
+    }
     for (width, height) in [(936, 555), (1440, 800), (1920, 1080), (3440, 1440)] {
         u.render(&Brush(mem), width, height);
         let cards: Vec<_> = u
@@ -431,9 +434,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         let (rect, ..) = u.spotlight.as_ref().unwrap();
         assert_eq!((rect[0], rect[1], rect[2]), (0, 0, width));
         assert!(rect[3] >= height / 2 && rect[3] <= height * 2 / 3 && cards[0].0[1] >= rect[3]);
-        if height >= 800 {
-            assert!(cards[0].0[1] + cards[0].0[3] <= height);
-        }
+        assert!(cards[0].0[1] + cards[0].0[3] <= height);
         assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Explore)));
         let strip: Vec<_> = u
             .hits
@@ -441,6 +442,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             .filter(|(r, a)| matches!(a, Act::Spotlight(_)) && r[1] > rect[3] / 2)
             .collect();
         assert_eq!(strip.len(), 7);
+        assert!(strip.iter().all(|(rect, _)| rect[2] == strip[0].0[2]));
         assert!(strip.windows(2).all(|p| p[0].0[0] + p[0].0[2] < p[1].0[0]));
         if height >= 800 {
             assert_eq!(

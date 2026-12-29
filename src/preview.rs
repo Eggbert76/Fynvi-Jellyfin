@@ -272,6 +272,19 @@ impl Preview {
             .update(&vec![0xfff1b875; (W * H) as usize]);
         self.opacity = 255;
     }
+    #[cfg(test)]
+    pub unsafe fn demo_frame(&mut self, sky: &Image) {
+        let frame = Frame::new().unwrap();
+        let dc = CreateCompatibleDC(null_mut());
+        let old = SelectObject(dc, frame.bitmap);
+        sky.show(dc, [0, 0, W, H]);
+        GdiFlush();
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        self.frame = Some(frame);
+        self.opacity = 255;
+        self.available = true;
+    }
     pub fn clear(&mut self) {
         *self = Self::default()
     }

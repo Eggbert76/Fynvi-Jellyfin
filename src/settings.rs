@@ -128,10 +128,10 @@ impl Ui {
     }
     unsafe fn settings_section(&self, d: &Brush, x: i32, y: i32, w: i32, title: &str) {
         d.label(
-            [x, y, w, 32],
+            [x + 12, y, w - 12, 32],
             title,
             if w >= 1200 { 22 } else { 18 },
-            FG,
+            accent(),
             true,
             false,
         );
@@ -239,7 +239,10 @@ impl Ui {
         let span = width - outer * 2;
         let left = outer;
         let spacious = width >= 2200 && height >= 760;
-        let rail = (width / 10).clamp(200, if spacious { 288 } else { 248 });
+        let rail = (width / 9).clamp(
+            if width < 1100 { 202 } else { 222 },
+            if spacious { 288 } else { 248 },
+        );
         let mut x = left + rail + 38;
         let w = (span - rail - 52).min(
             if self.settings_state.category == Category::Appearance && spacious {
@@ -351,7 +354,10 @@ impl Ui {
             return;
         }
         let (title, desc) = match self.settings_state.category {
-            Category::Appearance => ("Appearance", "Make Fynvi feel like home."),
+            Category::Appearance => (
+                "Appearance",
+                "Choose colours, arrange Home and adjust motion.",
+            ),
             Category::Playback => ("Playback", "Choose how previews and videos behave."),
             Category::Integrations => {
                 ("Integrations", "Connect optional services to your library.")
@@ -488,7 +494,7 @@ impl Ui {
                 if two_groups {
                     cell = (w - 30) / 2;
                 }
-                self.settings_section(d, x, y, cell, "Library & motion");
+                self.settings_section(d, x, y, cell, "Library display");
                 y += 36;
                 toggle!(
                     "Featured titles",
@@ -502,6 +508,16 @@ impl Ui {
                     Act::Toggle(2),
                     self.prefs[2]
                 );
+                toggle!(
+                    "Ambient lighting",
+                    "Adapt the spotlight lighting to the artwork.",
+                    Act::ConfigToggle("ambient"),
+                    self.hub.enabled("ambient")
+                );
+                flush!();
+                y += 14;
+                self.settings_section(d, x, y, cell, "Motion & transparency");
+                y += 36;
                 toggle!(
                     "Smooth scrolling",
                     "Continuous wheel scrolling and subtle hover animation.",
@@ -519,12 +535,6 @@ impl Ui {
                     "Use solid surfaces instead of glass.",
                     Act::Transparency,
                     self.hub.config["opaque"] == true
-                );
-                toggle!(
-                    "Ambient lighting",
-                    "Adapt the spotlight atmosphere to your artwork.",
-                    Act::ConfigToggle("ambient"),
-                    self.hub.enabled("ambient")
                 );
                 flush!();
                 let library_end = y;

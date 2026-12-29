@@ -862,6 +862,14 @@ impl Deck {
             let available = l.center - 157;
             let thumb = hovering && available >= 270 && self.thumbnail(mem, time, 66);
             let start = if thumb { 180 } else { 22 };
+            let remaining = self.duration.saturating_sub(time).max(0);
+            let context = if hovering {
+                format!("Seek to {}", clock(time))
+            } else if self.duration > 0 {
+                format!("{} remaining", clock(remaining))
+            } else {
+                String::new()
+            };
             let text = if self.closing {
                 "Saving progress…"
             } else if !self.ready {
@@ -869,7 +877,7 @@ impl Deck {
             } else if self.controls.info {
                 &self.controls.stats
             } else {
-                hint.unwrap_or("")
+                hint.unwrap_or(&context)
             };
             let mut end = l.center - 90;
             if let Some((kind, _)) = self.segment() {
@@ -879,23 +887,30 @@ impl Deck {
                 end -= 134;
             }
             if end > start {
-                d.label([start, 33, end - start, 26], text, 17, FG, true, false);
+                d.label(
+                    [start, 33, end - start, 26],
+                    text,
+                    16,
+                    if hovering || hint.is_some() {
+                        accent()
+                    } else {
+                        FG
+                    },
+                    true,
+                    false,
+                );
                 let width = end - start;
                 let elapsed = if width < 270 {
-                    format!("{} / {}", clock(time), clock(self.duration))
+                    format!("{} / {}", clock(self.pos), clock(self.duration))
                 } else {
-                    format!("{}   /   {}", clock(time), clock(self.duration))
+                    format!("{}   /   {}", clock(self.pos), clock(self.duration))
                 };
                 let span = elapsed
                     .bytes()
                     .map(|b| if b.is_ascii_digit() { 8 } else { 4 })
                     .sum::<i32>()
                     + 14;
-                let eta =
-                    finishes(
-                        self.duration
-                            .saturating_sub(if seeking { time } else { self.pos }),
-                    );
+                let eta = finishes(remaining);
                 if let Some(at) = eta.filter(|_| width >= span + 122) {
                     d.label(
                         [start, 60, span, 21],

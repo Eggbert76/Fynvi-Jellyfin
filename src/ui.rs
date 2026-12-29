@@ -1550,7 +1550,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     .collect();
                 if count > 0 {
                     let index = self.feature.rem_euclid(count);
-                    let h = (height * if height <= 930 { 59 } else { 62 } / 100).clamp(355, 1060);
+                    let resume_visible = sections.iter().any(|(name, items)| {
+                        name == "Continue watching"
+                            && !items.is_empty()
+                            && style::home_row(name, &self.hub.config).0
+                    });
+                    let h = spotlight_height(height, resume_visible);
                     yy = -self.scroll;
                     if yy + h > 77 {
                         let v = features[index as usize];
@@ -1593,11 +1598,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 } else {
                     166
                 };
-                let cols = ((span + gap) / aim).max(if wide { 2 } else { 3 });
+                let mut cols = ((span + gap) / aim).max(if wide { 2 } else { 3 });
+                if home && label == "Continue watching" {
+                    // Give short queues room without stretching a single card across the window.
+                    let min_cols = (span + gap + 519) / 520;
+                    cols = cols.min((items.len() as i32).max(min_cols).max(2));
+                }
                 let cw = (span + gap) / cols - gap;
                 let ch = if wide { cw * 9 / 16 } else { cw * 3 / 2 };
                 let ch = if home && label == "Continue watching" {
-                    ch.min((height * 30 / 100 - 64).max(150))
+                    ch.min((height * 32 / 100 - 58).max(128))
                 } else {
                     ch
                 };
@@ -2055,12 +2065,18 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
 
                     center += ((old - center) as f32 * (1. - t).powi(3)).round() as i32;
                 }
-                d.soft_panel([center - 10, 53, 20, 3], 0xff000000 | accent(), 3);
+                d.soft_panel([center - 13, 54, 26, 3], 0xff000000 | accent(), 3);
             }
             d.label(
                 r,
                 name,
-                if big { 18 } else { 16 },
+                if big {
+                    18
+                } else if width < 1120 {
+                    14
+                } else {
+                    16
+                },
                 if active {
                     FG
                 } else if hot {
@@ -2103,17 +2119,19 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.glyph([sx + 2, 19, 43, 38], 0xe721, 17, DIM);
             if GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0 {
                 d.label(
-                    [sx + 46, 19, sw - 88, 38],
-                    if sw >= 260 {
-                        "Search titles     Ctrl+F"
-                    } else {
-                        "Search"
-                    },
-                    16,
+                    [sx + 40, 19, sw - 78, 38],
+                    if sw >= 240 { "Search titles" } else { "Search" },
+                    if sw < 150 { 14 } else { 16 },
                     DIM,
                     false,
                     false,
                 );
+            }
+            if sw >= 240 && GetFocus() != self.edits[3] && GetWindowTextLengthW(self.edits[3]) == 0
+            {
+                let key = [sx + sw - 96, 27, 52, 22];
+                d.soft_panel(key, 0x20ffffff, 10);
+                d.label(key, "Ctrl+F", 12, FG, true, true);
             }
             self.hits.push(([sx, 19, sw - 40, 38], Act::Focus));
             self.icon_button(d, [sx + sw - 37, 21, 34, 34], 0xe72a, Act::Search);
@@ -2407,16 +2425,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     .push((r, Act::Spotlight((index + 2 * i - 1).rem_euclid(count))));
             }
             let gap = (a / 135).clamp(7, 18);
-            let tile = ((a * 46 / 100 - gap * (count - 1)) / (count + 1)).clamp(45, 142);
-            let extra = tile / 2;
-            let th = (tile * 2 / 3).clamp(36, 90);
-            let mut xx = x + a - pad - (tile + gap) * count + gap - extra;
+            let tile = ((a * 42 / 100 - gap * (count - 1)) / count).clamp(44, 98);
+            let th = (tile * 9 / 16).clamp(32, 56);
+            // Fixed hit targets keep the next title under the pointer when selection changes.
+            let mut xx = x + a - pad - (tile + gap) * count + gap;
             let row = base + (btn - th) / 2;
             let mut hint = None;
             let mut selected = None;
             for i in 0..count {
                 let active = i == index;
-                let w = tile + if active { extra } else { 0 };
+                let w = tile;
                 let r = [xx, row, w, th];
                 let hot = inside(r, self.mouse);
                 let (name, key) = self.reels[i as usize].clone();
@@ -2454,21 +2472,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 self.hits.push((r, Act::Spotlight(i)));
                 xx += w + gap;
             }
-            if let Some(name) = selected {
+            if let Some(name) = hint.or(selected) {
+                let span = ((tile + gap) * count - gap).max(220);
                 d.label(
-                    [a * 55 / 100, row + th + 8, a * 45 / 100 - pad, 23],
+                    [x + a - pad - span, row + th + 6, span, 23],
                     &name,
                     15,
                     FG,
                     true,
                     true,
                 );
-            }
-            if let Some(name) = hint {
-                let w = (name.chars().count() as i32 * 10 + 36).clamp(100, a * 38 / 100);
-                let r = [x + a - pad - w, row - 49, w, 35];
-                d.panel(r, 0x101620, 28);
-                d.label([r[0] + 8, r[1], w - 16, 35], &name, 16, FG, true, true);
             }
         }
     }
@@ -2788,7 +2801,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let width = (a * 44 / 100).clamp(315, 930);
         let img = a;
         let edge = x + a - img;
-        let color = 0x10151e;
+        let color = style::palette().1;
         d.panel([x, y, a, b], color, 24);
         let rect = [edge, y, img, b];
 
@@ -2818,8 +2831,18 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let saved = SaveDC(d.0);
         let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 24, 24);
         SelectClipRgn(d.0, clip);
-        d.wash([edge, y, img * 77 / 100, b], 0xff10151e, 0x0010151e, false);
-        d.wash([edge, y, img * 62 / 100, b], 0xf810151e, 0x0010151e, false);
+        d.wash(
+            [edge, y, img * 86 / 100, b],
+            0xff000000 | color,
+            color,
+            false,
+        );
+        d.wash(
+            [edge, y, img * 70 / 100, b],
+            0xf8000000 | color,
+            color,
+            false,
+        );
         d.wash([x, y + b / 3, a, b - b / 3], 0x00070910, 0xca070910, true);
         RestoreDC(d.0, saved);
         DeleteObject(clip);
@@ -2926,7 +2949,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 break;
             }
             let r = [cursor, meta, len, line];
-            d.panel(r, 0x202937, 12);
+            d.soft_panel(r, 0xff000000 | style::mix(color, FG, 12), 14);
             d.label(r, tag, size, *col, true, true);
             cursor += len + 9;
         }
@@ -2939,7 +2962,29 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             true,
             false,
         );
-        let start = y2 + body + 20;
+        let mut start = y2 + body + 20;
+        let runtime = num(v, "RunTimeTicks");
+        let played = pos(v);
+        if detail && !series && played > 0 && played < runtime && by - start > body + 52 {
+            let track = (width - 154).min(380);
+            let fill = ((played as f64 / runtime as f64) * track as f64).round() as i32;
+            d.soft_panel([left, start + 10, track, 5], 0x55ffffff, 5);
+            d.soft_panel(
+                [left, start + 10, fill.clamp(5, track), 5],
+                0xff000000 | accent(),
+                5,
+            );
+            let minutes = (runtime - played - 1) / 600_000_000 + 1;
+            d.label(
+                [left + track + 12, start, 142, 25],
+                &format!("{minutes} min left"),
+                15,
+                FG,
+                true,
+                false,
+            );
+            start += 34;
+        }
         if by - start > body + 8 {
             d.label(
                 [left, start, width, by - start - 9],
@@ -3004,7 +3049,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         };
         let r = [left, by, bw, btn];
         let hot = inside(r, self.mouse);
-        d.panel(r, if hot { 0xa4f9e7 } else { accent() }, btn);
+        d.soft_panel(
+            r,
+            0xff000000
+                | if hot {
+                    style::mix(accent(), FG, 24)
+                } else {
+                    accent()
+                },
+            btn,
+        );
         d.glyph(
             [left + 9, by, 40, btn],
             if series && episode.is_none() {
@@ -3094,6 +3148,26 @@ fn metadata(v: &Value, long: bool) -> String {
 fn margin(w: i32) -> i32 {
     (w / 40).clamp(20, 86)
 }
+fn spotlight_height(height: i32, resume_visible: bool) -> i32 {
+    let percent = if resume_visible {
+        52
+    } else if height <= 930 {
+        59
+    } else {
+        62
+    };
+    (height * percent / 100).clamp(355, 1060)
+}
+
+#[test]
+fn spotlight_reserves_resume_space() {
+    assert_eq!(spotlight_height(555, true), 355);
+    for h in [800, 930, 1080, 1440] {
+        assert!(spotlight_height(h, true) < spotlight_height(h, false));
+        assert!(spotlight_height(h, true) + 70 + h * 32 / 100 <= h);
+    }
+}
+
 fn search_rect(w: i32, pad: i32) -> (i32, i32) {
     let span = if w < 1050 {
         130

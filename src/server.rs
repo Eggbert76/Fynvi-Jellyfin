@@ -373,7 +373,7 @@ fn clean_home(rows: &mut Vec<Section>) {
 }
 #[test]
 fn auth_and_ipv6_fixture() {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     let listener = TcpListener::bind("[::1]:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -397,6 +397,15 @@ fn auth_and_ipv6_fixture() {
                 assert!(reader.read_line(&mut hdr).unwrap() > 0);
             }
             assert_eq!(hdr.split_whitespace().nth(1), Some(path));
+            // Drain the login POST before closing, otherwise Windows can reset
+            // the connection before the client receives the 401 response.
+            let len = hdr
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+                .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+            assert!(len < 16384);
+            reader.read_exact(&mut vec![0; len]).unwrap();
             write!(s,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}",response.len()).unwrap();
         }
     });

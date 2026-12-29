@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0
+
+- Home gives short Continue Watching queues larger cards and reduces Spotlight height when the row is available. Spotlight thumbnails stay in place as you change titles.
+- Compact navigation leaves space for Search. Wider windows show a separate Ctrl+F hint.
+- In-progress movie and episode details show a progress line and minutes remaining where space allows. The backdrop and Play button follow the selected theme.
+- The floating console shows remaining time. Hover over the timeline to preview a seek time and projected finish while the current position stays visible.
+- Appearance now groups library display, motion and transparency, and Home preferences separately.
+
 ## 3.0.0 - Glass
 
 - Keep Home, Movies, Series and Favourites aligned without a redundant Back button. Search, title details, paged results and Settings retain their return controls.
