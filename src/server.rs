@@ -79,7 +79,9 @@ impl Api {
         let mut rows = vec![];
         let u = &self.user;
         for (name,query) in [
-        ("New episodes","IncludeItemTypes=Episode&IsPlayed=false&SortBy=DateCreated&SortOrder=Descending"),
+        ("Recently released","IncludeItemTypes=Movie,Series&SortBy=PremiereDate&SortOrder=Descending"),
+("Hidden gems","IncludeItemTypes=Movie&IsPlayed=false&MinCommunityRating=7&SortBy=Random"),
+("New episodes","IncludeItemTypes=Episode&IsPlayed=false&SortBy=DateCreated&SortOrder=Descending"),
         ("Recently added movies","IncludeItemTypes=Movie&SortBy=DateCreated&SortOrder=Descending"),
         ("Recently added series","IncludeItemTypes=Series&SortBy=DateCreated&SortOrder=Descending"),
         ("Rediscover favourites","IncludeItemTypes=Movie,Series&Filters=IsFavorite&SortBy=DatePlayed&SortOrder=Ascending")]{
@@ -93,12 +95,15 @@ impl Api {
             } else {
                 (txt(&v, "SeriesId"), txt(&v, "SeriesName"))
             };
-            let items = self.list(&format!(
+            let mut items = self.list(&format!(
                 "/Items/{}/Similar?UserId={u}&Limit=18&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams",
                 enc(id)
             ));
             if !items.is_empty() {
-                rows.insert(0, (format!("Because you watched {name}"), items));
+                items.retain(|x| txt(x, "Id") != id && x["UserData"]["Played"] != true);
+                if !items.is_empty() {
+                    rows.insert(0, (format!("Because you watched {name}"), items));
+                }
             }
         }
         rows
@@ -120,6 +125,13 @@ impl Api {
     pub fn public_get(path: &str) -> Res<Vec<u8>> {
         let api = Self {
             base: "https://api.github.com".into(),
+            ..Default::default()
+        };
+        api.request_inner(path, "GET", None, false)
+    }
+    pub(crate) fn release_asset(path: &str) -> Res<Vec<u8>> {
+        let api = Self {
+            base: "https://github.com".into(),
             ..Default::default()
         };
         api.request_inner(path, "GET", None, false)
@@ -171,12 +183,17 @@ impl Api {
                 if ssl { WINHTTP_FLAG_SECURE } else { 0 },
             ))?;
             let flag = WINHTTP_DISABLE_REDIRECTS;
-            if WinHttpSetOption(
-                r.0,
-                WINHTTP_OPTION_DISABLE_FEATURE,
-                &flag as *const _ as _,
-                4,
-            ) == 0
+            // Only public installer downloads need GitHub's HTTPS asset redirect.
+            let asset = !auth
+                && self.base == "https://github.com"
+                && path.starts_with("/Eggbert76/Fynvi-Jellyfin/releases/download/");
+            if !asset
+                && WinHttpSetOption(
+                    r.0,
+                    WINHTTP_OPTION_DISABLE_FEATURE,
+                    &flag as *const _ as _,
+                    4,
+                ) == 0
             {
                 return Err(fail());
             }
@@ -298,7 +315,7 @@ impl Api {
         }
         Ok(api)
     }
-    pub fn home_with_spotlight(&self) -> Res<Vec<Section>> {
+    pub fn home_with_spotlight(&self, recent: &Value) -> Res<Vec<Section>> {
         // Race the optional random sample against the normal Home requests.
         // Never swap in a late batch while someone is selecting a title.
         let (tx, rx) = channel();
@@ -318,7 +335,7 @@ impl Api {
             .iter()
             .find(|r| r.0 == "Recently added")
             .map_or(&[][..], |r| r.1.as_slice());
-        let picks = spotlight_picks(sample, latest);
+        let picks = choose_spotlight(sample, latest, recent);
         if !picks.is_empty() {
             rows.push(("Spotlight".into(), picks));
         }
@@ -388,7 +405,11 @@ fn paths() {
     assert_eq!(enc("A & B"), "A%20%26%20B")
 }
 
-fn spotlight_picks(mut sample: Vec<Value>, latest: &[Value]) -> Vec<Value> {
+#[cfg(test)]
+fn spotlight_picks(sample: Vec<Value>, latest: &[Value]) -> Vec<Value> {
+    choose_spotlight(sample, latest, &Value::Null)
+}
+fn choose_spotlight(mut sample: Vec<Value>, latest: &[Value], recent: &Value) -> Vec<Value> {
     use std::hash::{BuildHasher, RandomState};
     let mut seen = std::collections::HashSet::new();
     let mut fresh = |v: &Value| {
@@ -400,10 +421,17 @@ fn spotlight_picks(mut sample: Vec<Value>, latest: &[Value]) -> Vec<Value> {
     let order = RandomState::new();
     let rank = |v: &Value| order.hash_one(txt(v, "Id"));
     sample.sort_by_cached_key(rank);
-    if sample.len() < 7 {
+    if sample.len() < 7 || recent.is_array() {
         let mut fallback: Vec<_> = latest.iter().filter(|v| fresh(v)).cloned().collect();
         fallback.sort_by_cached_key(rank);
         sample.extend(fallback);
+    }
+    if let Some(ids) = recent.as_array() {
+        sample.sort_by_key(|v| {
+            ids.iter()
+                .position(|id| id == &v["Id"])
+                .map_or(0, |i| ids.len() - i)
+        });
     }
     sample.truncate(7);
     sample
@@ -532,4 +560,17 @@ fn separate_rows() {
     ];
     clean_home(&mut rows);
     assert_eq!(rows[1].1, vec![b]);
+}
+
+#[test]
+fn spotlight_favours_unseen() {
+    let list: Vec<_> = (0..14)
+        .map(|i| json!({"Id":i.to_string(),"Type":"Series"}))
+        .collect();
+    let old = json!(["0", "1", "2", "3", "4", "5", "6"]);
+    let fresh = choose_spotlight(list, &[], &old);
+    assert_eq!(fresh.len(), 7);
+    assert!(fresh
+        .iter()
+        .all(|v| !old.as_array().unwrap().contains(&v["Id"])));
 }

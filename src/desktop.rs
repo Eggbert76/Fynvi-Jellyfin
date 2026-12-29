@@ -193,7 +193,7 @@ impl Desktop {
                 }
             }
         }
-        if !u.hub.enabled("controller")
+        if (!u.hub.enabled("controller") && u.hub.config["cinema"] != true)
             || GetForegroundWindow() != h
             || self
                 .poll
@@ -229,6 +229,18 @@ impl Desktop {
                     PostMessageW(h, WM_KEYDOWN, k, 0);
                 }
             }
+            return;
+        }
+        if u.hub.ctx.popup.is_some() {
+            for (b, k) in [(1, 38), (2, 40), (4096, 13), (8192, 27)] {
+                if pressed & b != 0 {
+                    PostMessageW(h, WM_KEYDOWN, k, 0);
+                }
+            }
+            return;
+        }
+        if pressed & 16 != 0 {
+            PostMessageW(h, WM_KEYDOWN, 119, 0);
             return;
         }
         if pressed & 8192 != 0 {

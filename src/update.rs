@@ -202,3 +202,107 @@ fn signed_release() {
         assert!(!valid("999.0.0", &bytes, &sig));
     }
 }
+
+#[derive(Clone)]
+pub struct Download {
+    file: std::path::PathBuf,
+    digest: String,
+}
+fn digest(bytes: &[u8]) -> Option<String> {
+    unsafe {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        let mut hash = [0u8; 32];
+        BCryptOpenAlgorithmProvider(
+            &mut alg,
+            BCRYPT_SHA256_ALGORITHM,
+            PCWSTR::null(),
+            Default::default(),
+        )
+        .ok()
+        .ok()?;
+        let result = BCryptHash(alg, None, bytes, &mut hash);
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        result.ok().ok()?;
+        Some(hash.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+fn asset(bytes: &[u8]) -> Option<(String, String, String)> {
+    let (tag, newer) = release_status(bytes, env!("CARGO_PKG_VERSION")).ok()?;
+    if !newer
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b'v')
+    {
+        return None;
+    }
+    let r: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let v = tag.strip_prefix('v').unwrap_or(&tag);
+    let name = format!("Fynvi-{v}-Setup.exe");
+    let item = r["assets"].as_array()?.iter().find(|a| a["name"] == name)?;
+    let sha = item["digest"].as_str()?.strip_prefix("sha256:")?;
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((
+        format!("/Eggbert76/Fynvi-Jellyfin/releases/download/{tag}/{name}"),
+        name,
+        sha.to_ascii_lowercase(),
+    ))
+}
+pub fn download() -> Option<Download> {
+    let meta = crate::server::Api::public_get(REBRAND_API).ok()?;
+    let (path, name, expected) = asset(&meta)?;
+    let bytes = crate::server::Api::release_asset(&path).ok()?;
+    if !bytes.starts_with(b"MZ") || digest(&bytes)? != expected {
+        return None;
+    }
+    let dir = crate::hub::root().join("Updates");
+    fs::create_dir_all(&dir).ok()?;
+    let file = dir.join(name);
+    if !file.exists() {
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&file)
+            .ok()?;
+        f.write_all(&bytes).ok()?;
+    }
+    if fs::read(&file).ok()? != bytes {
+        return None;
+    }
+    Some(Download {
+        file,
+        digest: expected,
+    })
+}
+impl Download {
+    pub fn install(&self) -> Option<()> {
+        if digest(&fs::read(&self.file).ok()?)? != self.digest {
+            return None;
+        }
+        let file = crate::w(self.file.to_str()?);
+        let result = unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            )
+        };
+        (result.0 as usize > 32).then_some(())
+    }
+}
+#[test]
+fn update_assets() {
+    let sha = digest(b"abc").unwrap();
+    assert_eq!(
+        sha,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let mut r = serde_json::json!({"tag_name":"v99.2.0","assets":[{"name":"Fynvi-99.2.0-Setup.exe","digest":format!("sha256:{sha}")}]});
+    assert!(asset(r.to_string().as_bytes()).is_some());
+    r["assets"][0]["digest"] = serde_json::Value::Null;
+    assert!(asset(r.to_string().as_bytes()).is_none());
+}

@@ -42,6 +42,7 @@ fn main() {
 mod activity;
 #[cfg(test)]
 mod check;
+mod cinema;
 mod context;
 mod deck;
 mod desktop;

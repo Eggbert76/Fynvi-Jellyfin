@@ -75,13 +75,16 @@ pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
         if fs::write(&tmp, &bytes).is_ok() {
             let _ = fs::rename(&tmp, &file);
         }
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
+        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 64 == 0 {
             let mut files: Vec<_> = fs::read_dir(dir)
                 .into_iter()
                 .flatten()
                 .flatten()
                 .filter_map(|f| {
+                    if f.path().extension().is_some() {
+                        return None;
+                    }
                     let m = f.metadata().ok()?;
                     Some((m.modified().ok()?, m.len(), f.path()))
                 })
@@ -94,11 +97,12 @@ pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
                     let _ = fs::remove_file(p);
                 }
             }
-        });
+        }
     }
     bytes
 }
 pub struct Hub {
+    pub profile_name: String,
     pub ctx: context::Context,
     pub fx: style::Effects,
     pub config: Value,
@@ -130,6 +134,7 @@ impl Default for Hub {
             config,
             fx: Default::default(),
             ctx: Default::default(),
+            profile_name: String::new(),
             tab: 0,
             season: -1,
             offset: 0,
@@ -162,17 +167,7 @@ impl Hub {
             .unwrap_or_default()
     }
 }
-pub unsafe fn menu(h: HWND, items: &[String]) -> usize {
-    let mut pt = POINT::default();
-    GetCursorPos(&mut pt);
-    let m = CreatePopupMenu();
-    for (i, label) in items.iter().enumerate() {
-        AppendMenuW(m, MF_STRING, i + 1, w(&label.replace('&', "&&")).as_ptr());
-    }
-    let result = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, null());
-    DestroyMenu(m);
-    result as usize
-}
+
 pub fn detail(api: &Api, v: &Value) -> Value {
     let id = enc(txt(v, "Id"));
     let u = &api.user;
@@ -342,11 +337,31 @@ impl Ui {
             return;
         }
         let eps = self.hub.tab == 0;
-        let cols =
-            (width / if eps { 320 } else { 155 }).clamp(3, if eps { 8 } else { 12 }) as usize;
+        let cols = (width / if eps { 320 } else { 155 }).clamp(
+            3,
+            if self.hub.config["cinema"] == true {
+                if eps {
+                    4
+                } else {
+                    7
+                }
+            } else if eps {
+                8
+            } else {
+                12
+            },
+        ) as usize;
         let step = (width - 76) / cols as i32;
         let begin = self.hub.offset.min(items.len().saturating_sub(cols));
-        let h = (height - 88).clamp(
+        let h = (height
+            - if eps && height >= 265 {
+                158
+            } else if eps {
+                106
+            } else {
+                88
+            })
+        .clamp(
             48,
             if eps {
                 ((step - 14) * 9 / 16).max(48)
@@ -416,7 +431,7 @@ impl Ui {
                 let runtime = num(it, "RunTimeTicks");
                 let played = it["UserData"]["Played"] == true;
                 let progress = num(&it["UserData"], "PlaybackPositionTicks");
-                let status = if played {
+                let mut status = if played {
                     "Watched".to_owned()
                 } else if progress > 0 && runtime > progress {
                     format!("{} min left", (runtime - progress - 1) / 600_000_000 + 1)
@@ -425,6 +440,22 @@ impl Ui {
                 } else {
                     String::new()
                 };
+                if let Some(score) = it["CommunityRating"].as_f64().filter(|v| *v > 0.) {
+                    if !status.is_empty() {
+                        status.push_str("    ·    ")
+                    }
+                    status.push_str(&format!("★ {score:.1}"));
+                }
+                if height >= h + 150 {
+                    d.label(
+                        [tx, r[1] + h + 56, card, 45],
+                        txt(it, "Overview"),
+                        if width > 2000 { 17 } else { 15 },
+                        DIM,
+                        false,
+                        false,
+                    );
+                }
                 d.label(
                     [tx, r[1] + h + 30, card, 23],
                     &status,
@@ -520,43 +551,26 @@ impl Ui {
                     });
                 }
             }
-            Act::Explore => match menu(
-                h,
-                &[
-                    "Surprise me".into(),
-                    "Watchlist".into(),
-                    "Search or request in Seerr".into(),
-                    "Seerr requests".into(),
-                    "Server activity   F7".into(),
-                    "Refresh library   F5".into(),
-                ],
-            ) {
+            Act::Explore => self.explore(),
+            Act::Option(n, ref genre) => match n {
                 1 => {
                     let (generation, cancel) = self.begin_load();
                     let mut api = api;
                     api.cancel = Some(cancel);
+                    let genre = genre.clone();
                     self.status = "Choosing an unwatched film…".into();
                     thread::spawn(move || {
-                        let v=api.list(&format!("/Items?UserId={}&Recursive=true&IsPlayed=false&IncludeItemTypes=Movie&Fields=Overview,Genres,MediaStreams&SortBy=Random&Limit=1",api.user)).into_iter().next();
+                        let v=api.list(&format!("/Items?UserId={}&Recursive=true&IsPlayed=false&IncludeItemTypes=Movie&Fields=Overview,Genres,MediaStreams&SortBy=Random&Limit=1{}",api.user,if genre.is_empty(){String::new()}else{format!("&Genres={}",enc(&genre))})).into_iter().next();
                         let _ = tx.send(Msg::Surprise(generation, v));
                     });
                 }
-                2 => {
-                    let saved = self.hub.saved(&api);
-                    let n = menu(
-                        h,
-                        &if saved.is_empty() {
-                            vec!["Add titles from their details page".into()]
-                        } else {
-                            saved.iter().map(|v| txt(v, "Name").into()).collect()
-                        },
-                    );
-                    if n > 0 {
-                        if let Some(v) = saved.get(n - 1) {
-                            self.show_detail(v.clone())
-                        }
-                    }
-                }
+                2 => self.choices(
+                    self.hub
+                        .saved(&api)
+                        .into_iter()
+                        .map(|v| (txt(&v, "Name").to_owned(), Act::Info(v)))
+                        .collect(),
+                ),
                 5 => self.action(Act::ServerActivity),
                 6 => self.action(Act::Reload),
                 n @ (3 | 4) => {

@@ -336,7 +336,8 @@ pub unsafe fn launch() {
         sky: Image::dusk(),
     };
     if !cfg!(test) {
-        if let Some(mut api) = session::load() {
+        if let Some((mut api, label)) = session::load_named() {
+            u.hub.profile_name = label;
             api.proxy = u.hub.config["system_proxy"] == true;
             u.api = Some(api);
             u.action(Act::Go(Page::Home));
@@ -695,6 +696,22 @@ pub unsafe fn launch() {
             }
             WM_KEYDOWN if u.quick && m.wParam == 13 && GetFocus() == edits[3] => {
                 u.action(Act::Search);
+            }
+            WM_KEYDOWN
+                if m.wParam == 82
+                    && GetKeyState(17) < 0
+                    && m.hwnd == h
+                    && u.deck.is_none()
+                    && !u.settings
+                    && !u.quick
+                    && !u.activity.open =>
+            {
+                if let Some(v) = u.resume_item() {
+                    u.action(Act::Now(v))
+                }
+            }
+            WM_KEYDOWN if m.wParam == 119 && u.api.is_some() && u.deck.is_none() && !u.settings => {
+                u.action(Act::Pick("cinema"))
             }
             WM_KEYDOWN if m.wParam == 9 => {
                 u.focus_step(h, GetKeyState(16) < 0);

@@ -205,6 +205,10 @@ impl Deck {
             return;
         }
         let cmd = match k {
+            84 => {
+                self.tools();
+                return;
+            }
             38 | 40 => {
                 self.set_volume((self.console.level + if k == 38 { 5 } else { -5 }).clamp(0, 100));
                 return;
@@ -293,6 +297,16 @@ impl Deck {
         header_hidden
     }
     pub unsafe fn tick(&mut self) -> bool {
+        if self
+            .controls
+            .sleep
+            .is_some_and(|t| std::time::Instant::now() >= t)
+        {
+            self.controls.sleep = None;
+            let _ = self.tx.send("set pause yes".into());
+            self.motion();
+            return true;
+        }
         if self.pip_active() {
             self.tick_dock();
             return false;
@@ -448,6 +462,11 @@ impl Deck {
 }
 #[derive(Default)]
 pub struct Controls {
+    preview: overlay::Pane,
+    chapters: Vec<(i64, String)>,
+    rate: usize,
+    delay: i32,
+    sleep: Option<std::time::Instant>,
     pub next: Option<Value>,
     pub ended: bool,
     pub skip: Vec<Value>,
@@ -510,7 +529,10 @@ impl Deck {
                 }
             }
             if let Ok(full) = api.get(&format!("/Users/{u}/Items/{k}")) {
-                let _ = tx.send(Msg::PlaybackData(id, json!({"tiles":full["Trickplay"]})));
+                let _ = tx.send(Msg::PlaybackData(
+                    id,
+                    json!({"tiles":full["Trickplay"],"chapters":full["Chapters"]}),
+                ));
             }
         });
     }
@@ -522,6 +544,27 @@ impl Deck {
     pub fn data(&mut self, id: String, value: Value) {
         if self.controls.id != id {
             return;
+        }
+        if let Some(items) = value["chapters"].as_array() {
+            self.controls.chapters = items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    let start = c["StartPositionTicks"].as_i64()?;
+                    let label = txt(c, "Name");
+                    (start >= 0).then(|| {
+                        (
+                            start,
+                            if label.is_empty() {
+                                format!("Chapter {}", i + 1)
+                            } else {
+                                label.to_string()
+                            },
+                        )
+                    })
+                })
+                .collect();
+            self.controls.chapters.sort_by_key(|c| c.0);
         }
         if let Some(items) = value["segments"].as_array() {
             self.controls.skip = items.clone();
@@ -566,6 +609,7 @@ impl Deck {
         })
     }
     unsafe fn mini(&mut self) {
+        self.controls.preview.hide();
         let h = GetParent(self.host);
         if let Some(p) = self.controls.mini.take() {
             self.reset_pip();
@@ -603,18 +647,14 @@ impl Deck {
             SWP_FRAMECHANGED,
         );
     }
-    unsafe fn thumbnail(&mut self, dc: HDC, ticks: i64, width: i32) -> bool {
+    unsafe fn thumbnail(&mut self, dc: HDC, ticks: i64, dest: Box4) -> bool {
         let t = &self.controls.tiles;
         let Some((page, col, row)) = tile(t, ticks) else {
             return false;
         };
         let (w, h) = (num(t, "Width"), num(t, "Height"));
         if let Some((_, img)) = self.controls.sheet.as_ref().filter(|s| s.0 == page) {
-            img.tile(
-                dc,
-                [width, 32, 101, 57],
-                [(col * w) as _, (row * h) as _, w as _, h as _],
-            );
+            img.tile(dc, dest, [(col * w) as _, (row * h) as _, w as _, h as _]);
             return true;
         }
         if self.controls.loading.is_none() {

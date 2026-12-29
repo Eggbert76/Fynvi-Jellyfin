@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.2.0 — Cinema
+
+- F8 switches to larger cards and text. Controller Start toggles Cinema Mode while browsing. The D-pad and A/B also work in popovers.
+- Home favours fresh Spotlight titles across visits. Recently released, Hidden gems, filtered similar picks and genre-based Surprise me help you choose. Ctrl+R resumes the first in-progress title.
+- Movies and Series remember filters, sorting and list or poster layouts. Explore, profiles and watchlists use native Fynvi popovers.
+- Title pages keep still artwork, stronger ambient colour, season transitions, episode ratings and overviews where space permits.
+- Press T in the player for speed, subtitle offset, sleep timer and chapters. Scrubbing shows a floating preview with Jellyfin trickplay. Pause and next-episode screens have updated artwork and timing.
+- Added encrypted profile switching and a GitHub installer download with digest verification and explicit install confirmation. Discord sharing remains optional.
+
 ## 3.1.6
 
 - Windowed playback controls now slide out of view after 2.6 seconds of inactivity, just like fullscreen. Move the mouse to bring them back. Open track menus and active slider drags keep the bar visible.

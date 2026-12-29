@@ -8,6 +8,7 @@ pub(super) struct Pane {
     surface: Option<window::Surface>,
     layered: bool,
     fallback: bool,
+    pub(super) solid: bool,
     rect: Box4,
 }
 impl Drop for Pane {
@@ -25,7 +26,13 @@ impl Pane {
             ShowWindow(self.window, SW_HIDE);
         }
     }
-    unsafe fn draw(&mut self, parent: HWND, rect: Box4, alpha: u8, paint: impl FnOnce(&Brush)) {
+    pub(super) unsafe fn draw(
+        &mut self,
+        parent: HWND,
+        rect: Box4,
+        alpha: u8,
+        paint: impl FnOnce(&Brush),
+    ) {
         if alpha == 0 {
             self.hide();
             return;
@@ -41,7 +48,7 @@ impl Pane {
         GdiFlush();
         // Preserve fully opaque ink over a light, transparent scrim. The
         // RGB pixels were drawn over black, so they are already premultiplied.
-        if !self.fallback {
+        if !self.fallback && !self.solid {
             for yy in 0..b {
                 let edge = ((yy - b / 2).abs() as f32 / (b / 2).max(1) as f32).min(1.);
                 let shade = (92. + 90. * edge * edge) as u32;
@@ -49,6 +56,13 @@ impl Pane {
                     let rgb = *pixel & 0xffffff;
                     let ink = ((rgb >> 16) & 255).max((rgb >> 8) & 255).max(rgb & 255);
                     *pixel = (shade.max(ink) << 24) | rgb;
+                }
+            }
+        }
+        if self.solid {
+            for yy in 0..b {
+                for pixel in surface.row(yy, a) {
+                    *pixel |= 0xff000000;
                 }
             }
         }
@@ -476,6 +490,7 @@ struct DockVisual {
 }
 impl Deck {
     pub unsafe fn enter_dock(&mut self) {
+        self.controls.preview.hide();
         if self.docked {
             return;
         }

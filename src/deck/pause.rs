@@ -93,7 +93,7 @@ impl Pause {
             d.wash(
                 [0, 0, a, b],
                 0xff000000 | style::palette().1,
-                0xff010205,
+                0xff000000 | style::mix(style::palette().1, accent(), 10),
                 false,
             );
             let x = (a / 17).clamp(38, 205);
@@ -102,13 +102,14 @@ impl Pause {
             let tw = (a * 60 / 100).min(1300);
             d.label(
                 [x, y - 36, tw, 30],
-                "P A U S E D",
+                "Ⅱ     P A U S E D",
                 17,
                 accent(),
                 true,
                 false,
             );
-            let rect = [x, y, tw, size * 2];
+            d.panel([x, y - 4, 54, 3], accent(), 3);
+            let rect = [x, y + 4, tw, size * 2];
             if let Some(im) = &self.logo {
                 im.show(d.0, rect)
             } else {

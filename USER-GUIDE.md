@@ -1,8 +1,20 @@
-# Fynvi 3.0.0 - User guide
+# Fynvi 3.2.0 — User guide
+
+## Cinema
+
+Press F8 while browsing or choose Explore > Cinema Mode. This enlarges library cards and text and enables controller navigation while active. Use the D-pad, A to choose and B to go back. Start toggles the layout outside playback. Press Ctrl+R on Home to resume the first unfinished item. Automatic previews stay on Home.
+
+Use the strip below Movies or Series to sort and filter. A–Z filters by starting letter. The Posters menu also offers List, Large and Compact. Reset clears that library's choices. These preferences are shared on this PC. Resolution and rating results depend on the server's indexed metadata. Series may have no resolution of their own.
+
+Explore > Profiles > Add profile keeps the current sign-in for quick switching. Anyone using this Windows account can switch to its saved profiles. Each saved session uses Windows DPAPI. To remove one, switch to it and sign out. Profiles on the sign-in screen returns to another saved session.
+
+During playback press T or open Audio or Subtitles and select Tools. Change speed, adjust subtitle timing in 0.1-second steps or select a chapter. The timer cycles through 15, 30, 45, 60 minutes and off. It pauses the current video and resets when you leave it. Chapter names and seek images depend on server data.
+
+## Installation
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-3.0.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-3.2.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
@@ -105,7 +117,7 @@ The Windows taskbar preview provides back ten seconds, pause or play and forward
 
 ## Settings and services
 
-The gear opens Settings. More settings includes five accent colours, preview rotation, automatic next episode, controller and GPU presentation switches, Seerr address, Discord application ID and automatic update folder. Direct2D presents the native interface on supported hardware. Layout, gradients, text and preview composition still use CPU rendering. GDI handles unsupported devices, resizing and text entry.
+The gear opens Settings. Settings includes six accent colours, preview rotation, automatic next episode, controller and GPU presentation switches, Seerr address, Discord application ID and automatic update folder. Direct2D presents the native interface on supported hardware. Layout, gradients, text and preview composition still use CPU rendering. GDI handles unsupported devices, resizing and text entry.
 
 Set your own Seerr address under More settings before opening Seerr. Type a title in search and choose Explore then Search or request in Seerr. Use Seerr requests to review availability and download progress exposed by your installation. Seerr controls login, requests, permissions and progress. Fynvi does not receive your Seerr API key or submit requests automatically. Your PC needs network access to your configured Seerr server and a trusted certificate.
 
@@ -117,7 +129,7 @@ Fynvi keeps settings, watchlist metadata, browser profiles and cached images und
 
 ## Optional automatic updates
 
-For public releases, use Updates & support > Check now. Fynvi checks GitHub without Jellyfin credentials and opens the official release page with your confirmation. Installer execution remains manual. For optional signed local updates: Point Automatic update folder at an absolute local or shared directory containing Fynvi-X.Y.Z.exe and its matching Fynvi-X.Y.Z.exe.sig. At launch Fynvi checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
+For public releases, use Updates & support > Check now. Fynvi checks GitHub without sending Jellyfin credentials. Choose Download to fetch the installer. Fynvi compares its SHA-256 with the GitHub release digest before enabling Install and checks it again before launch. If the digest is unavailable, use View release. For optional signed local updates: Point Automatic update folder at an absolute local or shared directory containing Fynvi-X.Y.Z.exe and its matching Fynvi-X.Y.Z.exe.sig. At launch Fynvi checks for a newer version, verifies the detached signature against the embedded publisher public key and launches a verified local copy. Keep opening the original executable. The update folder must be accessible at startup. Clear the field to disable. This signature is specific to the updater and is separate from Windows Authenticode. The current executable has no Authenticode signature.
 
 Build with stable Rust targeting x86_64-pc-windows-msvc and the Windows SDK. Use cargo build --release --locked and cargo test --release --locked. Tests need the media and web runtimes. Set LUMA_BENCH=1 to include synthetic Home scroll timing. LUMA_SIGNED_TEST can point at a matching release executable with its adjacent signature to exercise the signature checks.
 

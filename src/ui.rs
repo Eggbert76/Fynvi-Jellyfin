@@ -52,6 +52,7 @@ fn unwatched_counts_are_user_specific_and_only_for_series_or_seasons() {
     }
 }
 pub enum Msg {
+    Downloaded(u64, Option<update::Download>),
     DashboardAccess(u64, Res<bool>),
     PublicUpdate(u64, Res<(String, bool)>),
     Activity(u64, Res<activity::Snapshot>),
@@ -77,6 +78,10 @@ pub enum Msg {
 }
 #[derive(Clone)]
 pub enum Act {
+    Option(usize, String),
+    Pick(&'static str),
+    Filter(&'static str, String),
+    Profile(String),
     ServerActivity,
     ActivityPopover,
     QuickPalette,
@@ -99,6 +104,7 @@ pub enum Act {
     ConfigToggle(&'static str),
     EditSetting(&'static str),
     CheckUpdate,
+    DownloadUpdate,
     ReleasePage,
     Repair,
     Diagnostics,
@@ -265,7 +271,7 @@ impl Ui {
         self.busy = true;
         (self.gen, cancel)
     }
-    unsafe fn reset_session(&mut self, expired: bool) {
+    pub(crate) unsafe fn reset_session(&mut self, expired: bool) {
         self.cancel_load();
         self.activity.close();
         self.quick = false;
@@ -320,7 +326,7 @@ impl Ui {
             Page::Series(..) => Some(2),
         }
     }
-    fn fetch(&mut self) {
+    pub(crate) fn fetch(&mut self) {
         let Some(mut api) = self.api.clone() else {
             return;
         };
@@ -338,10 +344,11 @@ impl Ui {
         self.detail = None;
         let page = self.stack.last().unwrap().0.clone();
         let tx = self.tx.clone();
+        let recent = self.hub.config["spotlights"][hub::key(&api)].clone();
         let randomise = self.prefs[1] && matches!(page, Page::Home);
         thread::spawn(move || {
             let data = if randomise {
-                api.home_with_spotlight()
+                api.home_with_spotlight(&recent)
             } else {
                 api.page(&page)
             };
@@ -620,7 +627,13 @@ impl Ui {
         if self.api.is_none()
             && !matches!(
                 act,
-                Act::Login | Act::TestConnection | Act::ToggleProxy | Act::Back | Act::CancelLoad
+                Act::Profile(_)
+                    | Act::Pick("profiles")
+                    | Act::Login
+                    | Act::TestConnection
+                    | Act::ToggleProxy
+                    | Act::Back
+                    | Act::CancelLoad
             )
         {
             return;
@@ -696,7 +709,11 @@ impl Ui {
             }
             Act::Menu(v) => self.open_popup(v, self.mouse),
             Act::Info(v) => self.show_detail(v),
-            Act::Explore
+            Act::Pick(k) => self.pick(k),
+            Act::Filter(k, v) => self.set_filter(k, v),
+            Act::Profile(id) => self.switch_profile(&id),
+            Act::Option(..)
+            | Act::Explore
             | Act::EditDone(_)
             | Act::Season
             | Act::SaveTitle
@@ -773,6 +790,7 @@ impl Ui {
             | Act::ConfigToggle(_)
             | Act::EditSetting(_)
             | Act::CheckUpdate
+            | Act::DownloadUpdate
             | Act::ReleasePage
             | Act::Repair
             | Act::Diagnostics => {}
@@ -833,7 +851,15 @@ impl Ui {
                     ));
                 });
             }
-            Act::Go(page) => {
+            Act::Go(mut page) => {
+                if let Page::Browse(ref name, ref mut filter, 0) = page {
+                    if matches!(name.as_str(), "Movies" | "Series") {
+                        *filter = cinema::query(
+                            if name == "Movies" { "Movie" } else { "Series" },
+                            &self.hub.config["library"][name],
+                        );
+                    }
+                }
                 if !style::reduced() {
                     self.hub.fx.tab_motion = self
                         .stack
@@ -987,6 +1013,20 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.hub.save();
                 }
                 Msg::DashboardAccess(serial, result) => self.dashboard_result(serial, result),
+                Msg::Downloaded(serial, file) => {
+                    let s = &mut self.settings_state;
+                    if serial == s.serial && s.downloading {
+                        s.downloading = false;
+                        s.checking = false;
+                        s.update_status = if file.is_some() {
+                            "Installer verified. Select Install to start setup."
+                        } else {
+                            "Download or checksum unavailable. Try View release."
+                        }
+                        .into();
+                        s.downloaded = file;
+                    }
+                }
                 Msg::PublicUpdate(serial, result) => self.settings_update_result(serial, result),
                 Msg::Activity(serial, result) => self.activity.result(serial, result),
                 Msg::More(serial, data) => {
@@ -1087,7 +1127,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     self.busy = false;
                     match result {
                         Ok(api) => {
-                            let _ = session::save(&api);
+                            self.hub.profile_name = read(self.edits[1]).trim().to_owned();
+                            if !cfg!(test) {
+                                session::remove_profile(&hub::key(&api));
+                                let _ = session::save_named(&api, &self.hub.profile_name);
+                            }
                             self.api = Some(api);
                             SetWindowTextW(self.edits[2], w("").as_ptr());
                             self.action(Act::Go(Page::Home));
@@ -1110,6 +1154,21 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                                 self.hub.fx.transition = Some(std::time::Instant::now());
                             }
                             self.sections = rows;
+                            if let Some((_, picks)) =
+                                self.sections.iter().find(|r| r.0 == "Spotlight")
+                            {
+                                let key = hub::key(self.api.as_ref().unwrap());
+                                let old = &self.hub.config["spotlights"][&key];
+                                let ids: Vec<_> = picks
+                                    .iter()
+                                    .map(|v| v["Id"].clone())
+                                    .chain(old.as_array().into_iter().flatten().take(14).cloned())
+                                    .collect();
+                                self.hub.config["spotlights"][key] = json!(ids);
+                                if !cfg!(test) {
+                                    self.hub.save();
+                                }
+                            }
                             if matches!(self.stack.last(), Some((Page::Home, _))) {
                                 self.feature = 0;
                                 self.hub.since = std::time::Instant::now();
@@ -1286,6 +1345,12 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             || self.art_fades.contains_key(&key)
             || id.is_empty()
         {
+            if !self.scrolling()
+                && !style::reduced()
+                && self.art.get(&key).is_none_or(Option::is_none)
+            {
+                style::shimmer(d, r);
+            }
             d.label(
                 [r[0] + 10, r[1] + r[3] / 2 - 16, r[2] - 20, 32],
                 txt(v, "Name"),
@@ -1352,9 +1417,33 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         d.panel([0, 0, width, height], BG, 0);
         if let Some((v, t)) = &self.hub.pending {
             let v = v.clone();
+            let t = *t;
             let secs = 8u64.saturating_sub(t.elapsed().as_secs());
             let x = (width - 720) / 2;
             let y = (height - 392) / 2;
+            if v["SeriesId"].is_string() {
+                self.image(
+                    d,
+                    [0, 0, width, height],
+                    format!(
+                        "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
+                        enc(txt(&v, "SeriesId"))
+                    ),
+                );
+                d.wash([0, 0, width, height], 0xd0060911, 0xf0060911, true);
+            }
+            style::glass(d, [x - 24, y - 24, 768, 436], style::GLASS_CORNER, false);
+            d.soft_panel([x, y + 311, 720, 3], 0x52444455, 3);
+            d.panel(
+                [
+                    x,
+                    y + 311,
+                    (720. * (1. - t.elapsed().as_secs_f32() / 8.).clamp(0., 1.)) as i32,
+                    3,
+                ],
+                accent(),
+                3,
+            );
             self.poster(d, [x, y, 360, 202], &v, true, false);
             d.label(
                 [x + 388, y, 330, 42],
@@ -1477,6 +1566,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.sky
                 .show(d.0, [split, 22, width - split - 22, height - 44]);
             d.logo(x, y);
+            if !self.busy {
+                self.button(
+                    d,
+                    [x + 210, y - 5, 134, 36],
+                    "Profiles",
+                    Act::Pick("profiles"),
+                    false,
+                );
+            }
             d.label([x, y + 54, 380, 46], "Welcome back", 35, FG, true, false);
             d.label(
                 [x, y + 101, 370, 24],
@@ -1538,6 +1636,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 false,
                 false,
             );
+            self.popup_draw(d, width, height);
             return;
         }
 
@@ -1546,6 +1645,14 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let span = width - 2 * pad;
         let page = self.stack.last().map(|s| s.0.clone()).unwrap_or(Page::Home);
         let home = matches!(page, Page::Home);
+        let sofa = self.hub.config["cinema"] == true;
+        let library = match &page {
+            Page::Browse(n, ..) if matches!(n.as_str(), "Movies" | "Series") => Some(n.as_str()),
+            _ => None,
+        };
+        let view = library
+            .map(|n| txt(&self.hub.config["library"][n], "view").to_string())
+            .unwrap_or_default();
         if let Some(v) = self.detail.clone() {
             let h = ((height - 80) * 60 / 100).clamp(266, 840);
             let y = 78;
@@ -1619,6 +1726,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     yy += h;
                 }
             }
+            if let Some(name) = library {
+                self.filters(d, l, yy, span, name);
+                yy += 54;
+            }
             for (label, items) in &sections {
                 if items.is_empty()
                     || (home
@@ -1645,6 +1756,19 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 } else {
                     166
                 };
+                let aim = if sofa {
+                    if wide {
+                        (span / 3).max(330)
+                    } else {
+                        (span / 5).max(210)
+                    }
+                } else {
+                    match view.as_str() {
+                        "Compact" => 156,
+                        "Large" => 302,
+                        _ => aim,
+                    }
+                };
                 let mut cols = ((span + gap) / aim).max(if wide { 2 } else { 3 });
                 if home && label == "Continue watching" {
                     // Give short queues room without stretching a single card across the window.
@@ -1670,7 +1794,13 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 } else {
                     items.len()
                 };
-                let textsize = if width > 2050 { 24 } else { 17 };
+                let textsize = if sofa {
+                    (width / 82).clamp(22, 36)
+                } else if width > 2050 {
+                    24
+                } else {
+                    17
+                };
                 let resume = home && label == "Continue watching";
                 let line = ch + if resume { 30 } else { 2 * textsize + 49 };
                 if yy + 44 >= 77 && yy < height {
@@ -1702,6 +1832,52 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                 }
                 yy += if width > 2050 { 70 } else { 55 };
+                if view == "List" && !sofa {
+                    for v in items {
+                        let r = [l, yy, span, 128];
+                        yy += 140;
+                        if yy < 77 || r[1] > height {
+                            continue;
+                        }
+                        let hot = inside(r, self.mouse) || self.key_focus == Some(r);
+                        style::glass(d, r, style::GLASS_CORNER, hot);
+                        self.poster(d, [l + 8, r[1] + 8, 75, 112], v, false, false);
+                        d.label(
+                            [l + 104, r[1] + 10, span - 140, 32],
+                            txt(v, "Name"),
+                            21,
+                            if hot { accent() } else { FG },
+                            true,
+                            false,
+                        );
+                        d.label(
+                            [l + 104, r[1] + 42, span - 140, 26],
+                            &format!(
+                                "{}    {}",
+                                metadata(v, false),
+                                badges(v)
+                                    .iter()
+                                    .map(|b| b.0.clone())
+                                    .collect::<Vec<_>>()
+                                    .join("    ")
+                            ),
+                            15,
+                            accent(),
+                            true,
+                            false,
+                        );
+                        d.label(
+                            [l + 104, r[1] + 72, span - 140, 44],
+                            txt(v, "Overview"),
+                            16,
+                            DIM,
+                            false,
+                            false,
+                        );
+                        self.hits.push((r, Act::Info(v.clone())));
+                    }
+                    continue;
+                }
                 for (i, v) in items[begin..end].iter().enumerate() {
                     let x = l + (i as i32 % cols) * (cw + gap);
                     let y = yy + (i as i32 / cols) * line;
@@ -1829,7 +2005,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         d.glyph([x + cw - 40, y + 10, 30, 30], 0xe73e, 16, accent())
                     }
                     if resume {
-                        let size = (cw / 19).clamp(16, 24);
+                        let size = if sofa {
+                            (cw / 19).clamp(21, 32)
+                        } else {
+                            (cw / 19).clamp(16, 24)
+                        };
                         let pad = (cw / 23).clamp(12, 22);
                         let diameter = (cw / 8).clamp(36, 52);
                         let bottom = y + ch - 22;
@@ -1963,7 +2143,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 yy += 72
             }
             self.limit = (yy + self.scroll - height).max(0);
-            if self.limit > 0 {
+            if self.limit > 0
+                && (self.scrolling()
+                    || self.hub.fx.scroll_mark.is_some()
+                    || self.mouse.0 >= width - 18)
+            {
                 let h = ((height - 80) * height / (height + self.limit)).max(28);
                 d.panel(
                     [
@@ -1973,19 +2157,38 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         4,
                         h,
                     ],
-                    0x444d5e,
+                    if style::reduced() || self.scrolling() || self.mouse.0 >= width - 18 {
+                        0x444d5e
+                    } else {
+                        style::mix(
+                            0x444d5e,
+                            BG,
+                            self.hub.fx.scroll_mark.map_or(0, |t| {
+                                ((t.elapsed().as_millis().saturating_sub(1220) * 100 / 230)
+                                    .min(100)) as u32
+                            }),
+                        )
+                    },
                     4,
                 )
             }
             if !self.status.is_empty() {
-                d.label([l, 115, span, 44], &self.status, 21, DIM, false, false);
+                let l = if library.is_some() { l + 10 } else { l };
+                let top = if library.is_some() { 162 } else { 115 };
+                d.label([l, top, span, 44], &self.status, 21, DIM, false, false);
                 if self.busy {
-                    self.button(d, [l, 160, 140, 36], "Cancel load", Act::CancelLoad, false);
+                    self.button(
+                        d,
+                        [l, top + 45, 140, 36],
+                        "Cancel load",
+                        Act::CancelLoad,
+                        false,
+                    );
                     for i in 0..4 {
-                        style::shimmer(d, [l + i * (span / 4), 210, span / 4 - 14, span / 6])
+                        style::shimmer(d, [l + i * (span / 4), top + 95, span / 4 - 14, span / 6])
                     }
                 } else if self.sections.is_empty() {
-                    self.button(d, [l, 160, 140, 36], "Retry", Act::Reload, false);
+                    self.button(d, [l, top + 45, 140, 36], "Retry", Act::Reload, false);
                 }
             }
         }
@@ -2055,7 +2258,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.logo(brand, 20);
             self.hits.push(([brand, 12, 140, 54], Act::Go(Page::Home)));
         }
-        let navwidth = if width >= 1800 {
+        let big_screen = self.hub.config["cinema"] == true && width >= 1600;
+        let navwidth = if big_screen {
+            560
+        } else if width >= 1800 {
             424
         } else if width >= 1300 {
             380
@@ -2118,7 +2324,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             d.label(
                 r,
                 name,
-                if big {
+                if big_screen {
+                    23
+                } else if big {
                     18
                 } else if width < 1120 {
                     14
@@ -2650,6 +2858,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         if pixels == 0 || self.activity.open || self.web_home.is_some() {
             return false;
         }
+        self.hub.fx.scroll_mark = Some(std::time::Instant::now());
         let smooth = self.prefs[3] && !style::reduced();
         if self.settings && self.hub.editing.is_empty() {
             let st = &mut self.settings_state;
@@ -2703,7 +2912,22 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         false
     }
     pub fn animate(&mut self) -> bool {
-        let mut dirty = self.hub.fx.tick(self.busy);
+        let mut dirty = self.hub.fx.tick(self.busy) || self.popup_moving();
+        if self.jobs > 0
+            && !style::reduced()
+            && !self.scrolling()
+            && self.deck.is_none()
+            && !self.settings
+            && self.web_home.is_none()
+            && self
+                .hub
+                .fx
+                .placeholder
+                .is_none_or(|t| t.elapsed().as_millis() >= 50)
+        {
+            self.hub.fx.placeholder = Some(std::time::Instant::now());
+            dirty = true;
+        }
         if let Some(c) = self.hero_cache.as_mut() {
             if let Some((_, stamp)) = &c.previous {
                 dirty = true;
@@ -2861,8 +3085,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
             }
         }
-        let color = style::mix(base_colour, hue, 23);
-        let shore = style::mix(base_colour, hue, 14);
+        let color = style::mix(base_colour, hue, 34);
+        let shore = style::mix(base_colour, hue, 26);
         self.image(d, rect, key);
         let saved = SaveDC(d.0);
         let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 24, 24);
@@ -3085,8 +3309,11 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 },
             btn,
         );
+        let font = if big { 20 } else { 17 };
+        let label_width = (d.label_width(&caption, font, true) + 4).min(bw - 44);
+        let start = left + (bw - label_width - 32) / 2;
         d.glyph(
-            [left + 9, by, 40, btn],
+            [start, by, 24, btn],
             if series && episode.is_none() {
                 0xe8fd
             } else {
@@ -3096,7 +3323,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             BG,
         );
         d.label(
-            [left + 45, by, bw - 58, btn],
+            [start + 32, by, label_width, btn],
             &caption,
             if big { 20 } else { 17 },
             BG,

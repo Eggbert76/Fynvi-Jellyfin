@@ -48,6 +48,8 @@ pub fn mix(a: u32, b: u32, f: u32) -> u32 {
 }
 #[derive(Default)]
 pub struct Effects {
+    pub scroll_mark: Option<Instant>,
+    pub placeholder: Option<Instant>,
     pub notice: Option<(String, Instant)>,
     pub startup: Option<Instant>,
     pub transition: Option<Instant>,
@@ -63,6 +65,15 @@ impl Effects {
     }
     pub fn tick(&mut self, busy: bool) -> bool {
         let mut changed = false;
+        if let Some(t) = self.scroll_mark {
+            let ms = t.elapsed().as_millis();
+            if ms >= 1450 {
+                self.scroll_mark = None;
+                changed = true;
+            } else if ms >= 1220 && !reduced() {
+                changed = true;
+            }
+        }
         if let Some((stamp, _, _)) = self.tab_motion {
             changed = true;
             if reduced() || stamp.elapsed().as_millis() >= 210 {
@@ -148,8 +159,16 @@ pub unsafe fn splash(d: &Brush, w: i32, h: i32, t: Instant) {
     d.label(
         [0, h / 2 + 26, w, 48],
         "F Y N V I",
-        29,
+        30,
         mix(p.1, FG, (100. * f) as u32),
+        true,
+        true,
+    );
+    d.label(
+        [0, h / 2 + 76, w, 24],
+        "C I N E M A    /    3 . 2",
+        13,
+        mix(p.1, accent(), (f * f * 100.) as u32),
         true,
         true,
     );

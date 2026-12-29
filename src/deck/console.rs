@@ -91,6 +91,7 @@ pub struct Console {
     pub level: i32,
     pub drag: u8,
     pub panel: Option<bool>,
+    tools: bool,
     pub(super) muted: bool,
     aid: i64,
     sid: i64,
@@ -116,6 +117,7 @@ impl Default for Console {
             level: 100,
             drag: 0,
             panel: None,
+            tools: false,
             muted: false,
             aid: 0,
             sid: 0,
@@ -289,7 +291,64 @@ impl Deck {
             self.set_volume(n);
         }
     }
+    pub(super) fn tools(&mut self) {
+        self.console.tools = true;
+        self.console.panel = Some(false);
+        self.console.cursor = 0;
+        self.console.offset = 0;
+        self.console.keyboard = false;
+    }
+    fn rate(&self) -> f64 {
+        [1., 1.25, 1.5, 1.75, 2., 0.5, 0.75][self.controls.rate]
+    }
     fn choices(&self, audio: bool) -> Vec<Track> {
+        if self.console.tools {
+            let row = |name: String, description: String| Track {
+                audio: false,
+                id: -500,
+                name,
+                description,
+                language: String::new(),
+            };
+            let sleep = self.controls.sleep.map_or("Off".into(), |t| {
+                format!(
+                    "{} min",
+                    (t.saturating_duration_since(std::time::Instant::now())
+                        .as_secs()
+                        + 59)
+                        / 60
+                )
+            });
+            let mut v = vec![
+                row(
+                    format!("Speed     {}×", self.rate()),
+                    "Cycle playback speed".into(),
+                ),
+                row(
+                    format!(
+                        "Subtitles earlier    {:+.1} s",
+                        self.controls.delay as f32 / 10.
+                    ),
+                    "Move back by 0.1 seconds".into(),
+                ),
+                row(
+                    "Subtitles later".into(),
+                    "Move forward by 0.1 seconds".into(),
+                ),
+                row(
+                    "Reset timing".into(),
+                    "Normal speed and subtitle sync".into(),
+                ),
+                row(
+                    format!("Sleep timer     {sleep}"),
+                    "Pause after 15, 30, 45, 60 min or off".into(),
+                ),
+            ];
+            v.extend(self.controls.chapters.iter().map(|(time, label)| {
+                row(label.clone(), format!("Chapter   ·   {}", clock(*time)))
+            }));
+            return v;
+        }
         let mut rows = vec![];
         if !audio {
             rows.push(Track {
@@ -336,6 +395,7 @@ impl Deck {
         )
     }
     fn open_panel(&mut self, audio: bool) {
+        self.console.tools = false;
         self.console.panel = Some(audio);
         self.console.keyboard = false;
         let rows = self.choices(audio);
@@ -349,6 +409,50 @@ impl Deck {
             .min(rows.len().saturating_sub(self.geometry().1));
     }
     fn choose(&mut self, i: usize) {
+        if self.console.tools && self.console.panel.is_some() {
+            match i {
+                0 => self.controls.rate = (self.controls.rate + 1) % 7,
+                1 => self.controls.delay = (self.controls.delay - 1).max(-300),
+                2 => self.controls.delay = (self.controls.delay + 1).min(300),
+                3 => {
+                    self.controls.rate = 0;
+                    self.controls.delay = 0;
+                }
+                4 => {
+                    let now = std::time::Instant::now();
+                    let remaining = self
+                        .controls
+                        .sleep
+                        .map_or(0, |t| t.saturating_duration_since(now).as_secs());
+                    self.controls.sleep = match remaining {
+                        0 => Some(900),
+                        1..=900 => Some(1800),
+                        901..=1800 => Some(2700),
+                        1801..=2700 => Some(3600),
+                        _ => None,
+                    }
+                    .map(|s| now + std::time::Duration::from_secs(s));
+                    return;
+                }
+                _ => {
+                    if let Some((t, _)) = self.controls.chapters.get(i - 5) {
+                        let _ = self.tx.send(format!("seek {} absolute", *t as f64 / 1e7));
+                        self.console.panel = None;
+                    }
+                    return;
+                }
+            }
+            if i == 0 || i == 3 {
+                let _ = self.tx.send(format!("set speed {}", self.rate()));
+            }
+            if i != 0 {
+                let _ = self.tx.send(format!(
+                    "set sub-delay {:.1}",
+                    self.controls.delay as f64 / 10.
+                ));
+            }
+            return;
+        }
         let Some(audio) = self.console.panel else {
             return;
         };
@@ -383,7 +487,7 @@ impl Deck {
             return false;
         };
         match k {
-            27 | 8 => self.console.panel = None,
+            27 | 8 | 84 => self.console.panel = None,
             37 | 39 => self.open_panel(k == 37),
             13 | 32 => self.choose(self.console.cursor),
             38 | 40 => {
@@ -465,7 +569,12 @@ impl Deck {
                     if px > w - 60 {
                         self.console.panel = None
                     } else {
-                        self.open_panel(px < (w - 60) / 2)
+                        let step = (w - 60) / 3;
+                        if px >= 12 + 2 * step {
+                            self.tools()
+                        } else {
+                            self.open_panel(px < 12 + step)
+                        }
                     }
                 } else if py < h - 16 {
                     self.choose(self.console.offset + ((py - 64) / row) as usize);
@@ -572,22 +681,25 @@ impl Deck {
         d.panel([0, 0, a, b], style::palette().1, 0);
         style::glass(&d, [1, 1, a - 2, b - 2], style::GLASS_CORNER, false);
         d.wash([2, 2, a - 4, 61], 0x141095aa, 0x001095aa, false);
-        let half = (a - 60) / 2;
-        for (i, name) in ["Audio", "Subtitles"].iter().enumerate() {
-            let active = audio == (i == 0);
+        let half = (a - 60) / 3;
+        for (i, name) in ["Audio", "Subtitles", "Tools"].iter().enumerate() {
+            let active = if self.console.tools {
+                i == 2
+            } else {
+                audio == (i == 0) && i != 2
+            };
             let r = [12 + i as i32 * half, 12, half - 4, 38];
             if active || inside(r, m) {
                 d.panel(r, if active { accent() } else { 0x252e40 }, 36)
             }
-            let c = if active { BG } else { FG };
-            self.button(
-                &d,
-                [r[0] + 8, 12, 32, 38],
-                if i == 0 { AUDIO } else { SUB },
-                false,
-                active,
+            d.label(
+                r,
+                name,
+                if half < 90 { 13 } else { 16 },
+                if active { BG } else { FG },
+                true,
+                true,
             );
-            d.label([r[0] + 34, 12, r[2] - 43, 38], name, 16, c, true, true);
         }
         d.glyph(
             [a - 49, 10, 40, 40],
@@ -628,7 +740,22 @@ impl Deck {
                 d.panel(r, if hot { 0x252e40 } else { 0x1b2331 }, 15)
             }
             let cy = top + rh / 2;
-            if selected {
+            if self.console.tools {
+                let icon = match i {
+                    0 => 0xe916,
+                    1 => 0xe72b,
+                    2 => 0xe72a,
+                    3 => 0xe72c,
+                    4 => 0xe823,
+                    _ => 0xe768,
+                };
+                d.glyph(
+                    [18, cy - 16, 32, 32],
+                    icon,
+                    16,
+                    if hot { accent() } else { DIM },
+                );
+            } else if selected {
                 d.panel([22, cy - 11, 22, 22], accent(), 22);
                 d.glyph([22, cy - 11, 22, 22], 0xe73e, 13, BG);
             } else {
@@ -746,14 +873,21 @@ impl Deck {
         }
         let pause_was_visible = !self.pause.layer.is_null()
             && GetWindowLongW(self.pause.layer, GWL_STYLE) as u32 & WS_VISIBLE != 0;
-        self.pause
-            .draw(h, a, video_height, self.duration.saturating_sub(self.pos));
+        self.pause.draw(
+            h,
+            a,
+            video_height,
+            (self.duration.saturating_sub(self.pos) as f64 / self.rate()) as i64,
+        );
         let pause_raised = !pause_was_visible
             && !self.pause.layer.is_null()
             && GetWindowLongW(self.pause.layer, GWL_STYLE) as u32 & WS_VISIBLE != 0;
         self.draw_header(h, a);
         if pause_raised {
             self.header.raise();
+        }
+        if rise == 0 {
+            self.controls.preview.hide();
         }
         if !floating || rise == 0 {
             if !self.console.glass.is_null()
@@ -799,6 +933,20 @@ impl Deck {
             (self.pos as f64 / duration as f64).clamp(0., 1.)
         };
         rail(&d, 20, 14, a - 40, p, hovering);
+        for (t, _) in &self.controls.chapters {
+            if *t > 0 && *t < duration {
+                d.panel(
+                    [
+                        20 + ((*t as f64 / duration as f64) * (a - 40) as f64) as i32,
+                        10,
+                        2,
+                        9,
+                    ],
+                    BG,
+                    0,
+                );
+            }
+        }
         if hovering && !seeking {
             d.panel([pt.0 - 2, 8, 4, 13], FG, 4);
         }
@@ -856,9 +1004,7 @@ impl Deck {
             }
         }
         if !mini {
-            let available = l.center - 157;
-            let thumb = hovering && available >= 270 && self.thumbnail(mem, time, 66);
-            let start = if thumb { 180 } else { 22 };
+            let start = 22;
             let remaining = self.duration.saturating_sub(time).max(0);
             let context = if hovering {
                 format!("Seek to {}", clock(time))
@@ -907,7 +1053,7 @@ impl Deck {
                     .map(|b| if b.is_ascii_digit() { 8 } else { 4 })
                     .sum::<i32>()
                     + 14;
-                let eta = finishes(remaining);
+                let eta = finishes((remaining as f64 / self.rate()) as i64);
                 if let Some(at) = eta.filter(|_| width >= span + 122) {
                     d.label(
                         [start, 60, span, 21],
@@ -1106,6 +1252,35 @@ impl Deck {
             }
         } else {
             BitBlt(dc, 0, top, a, BAR, mem, 0, 0, SRCCOPY);
+        }
+        if hovering && self.console.panel.is_none() && rise > 0 && top > 170 {
+            let mut pane = std::mem::take(&mut self.controls.preview);
+            pane.solid = true;
+            let left = (self.pointer.0 - 102).clamp(8, (self.size.0 - 212).max(8));
+            pane.draw(h, [left, top - 155, 204, 145], 255, |d| {
+                d.panel([0, 0, 204, 145], style::palette().2, 0);
+                if !self.thumbnail(d.0, time, [6, 6, 192, 108]) {
+                    d.label([6, 6, 192, 108], &clock(time), 26, FG, true, true);
+                }
+                let chapter = self
+                    .controls
+                    .chapters
+                    .iter()
+                    .rev()
+                    .find(|c| c.0 <= time)
+                    .map_or("Seek", |c| c.1.as_str());
+                d.label(
+                    [6, 114, 192, 30],
+                    &format!("{}   {}", clock(time), chapter),
+                    14,
+                    FG,
+                    true,
+                    true,
+                );
+            });
+            self.controls.preview = pane;
+        } else {
+            self.controls.preview.hide();
         }
         self.draw_panel(h, dc);
         if pause_raised && self.console.panel.is_some() && !self.console.overlay.is_null() {
@@ -1332,6 +1507,40 @@ mod tests {
             d.tick();
             d.draw(h, 1180, 720);
             assert_eq!(d.size.1, 720 - BAR - GLASS_GAP);
+            // Earlier drag checks leave volume commands in the mock player's inbox.
+            for prior in port.commands.try_iter() {
+                assert!(
+                    prior.starts_with("set volume ") || prior == "set mute no",
+                    "{prior}"
+                );
+            }
+            d.data(
+                d.controls.id.clone(),
+                json!({"chapters":[{"StartPositionTicks":120000000,"Name":"Opening"}]}),
+            );
+            d.key(84);
+            assert!(d.console.tools);
+            d.draw(h, 1180, 720);
+            if std::env::var_os("LUMA_PREVIEW").is_some() {
+                let (_, n, rh) = d.geometry();
+                crate::check::dump(
+                    d.console.sheet.as_ref().unwrap().dc,
+                    390,
+                    84 + n as i32 * rh,
+                    "tools",
+                );
+            }
+            d.choose(0);
+            assert_eq!(port.commands.try_recv().unwrap(), "set speed 1.25");
+            d.choose(1);
+            assert_eq!(port.commands.try_recv().unwrap(), "set sub-delay -0.1");
+            d.choose(4);
+            assert!(d.controls.sleep.is_some());
+            d.controls.sleep = Some(std::time::Instant::now());
+            d.tick();
+            assert_eq!(port.commands.try_recv().unwrap(), "set pause yes");
+            d.choose(5);
+            assert_eq!(port.commands.try_recv().unwrap(), "seek 12 absolute");
             d.finish();
             DestroyWindow(h);
             windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);

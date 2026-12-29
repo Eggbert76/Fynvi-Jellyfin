@@ -113,7 +113,7 @@ fn mock(embedded: bool, fallback: bool) {
         actions
     });
     let api = Api::login(addr, "name".into(), "mock".into()).unwrap();
-    let page = api.home_with_spotlight().unwrap();
+    let page = api.home_with_spotlight(&Value::Null).unwrap();
     let item = page.iter().find(|r| r.0 == "Recently added").unwrap().1[0].clone();
     assert_eq!(item["Id"], "movie");
     assert_eq!(
@@ -249,7 +249,11 @@ fn window_render() {
 }
 pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     assert!(!h.is_null() && a >= 880 && b >= 500);
-    assert_eq!(u.hits.len(), 3);
+    assert_eq!(u.hits.len(), 4);
+    assert!(u
+        .hits
+        .iter()
+        .any(|(_, a)| matches!(a, Act::Pick("profiles"))));
     assert_eq!(read(u.edits[0]), "");
     // Cancellation must not let a late Home response repopulate the UI.
     u.api = Some(Api {
@@ -567,6 +571,15 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         1
     );
     let original_stack = u.stack.clone();
+    u.hub.config["cinema"] = json!(true);
+    for (w, h) in [(936, 555), (1920, 1080), (3440, 1440)] {
+        u.render(&Brush(mem), w, h);
+        assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Go(Page::Home))));
+        if std::env::var_os("LUMA_PREVIEW").is_some() {
+            dump(mem, w, h, "cinema");
+        }
+    }
+    u.hub.config["cinema"] = json!(false);
     for (name, offset, back) in [
         ("Movies", 0, false),
         ("Series", 0, false),
@@ -584,6 +597,23 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             "{name} offset {offset}"
         );
     }
+    u.stack
+        .push((Page::Browse("Movies".into(), String::new(), 0), 0));
+    u.render(&Brush(mem), 936, 555);
+    assert_eq!(
+        u.hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Act::Pick(_)))
+            .count(),
+        9
+    );
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        dump(mem, 936, 555, "filters");
+    }
+    u.action(Act::Pick("genre"));
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.hub.ctx.popup.is_some());
+    u.popup_input(WM_KEYDOWN, 27, (0, 0));
     u.stack = original_stack;
     u.action(Act::Settings);
     u.render(&Brush(mem), 936, 552);

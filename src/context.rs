@@ -50,6 +50,9 @@ pub struct ItemMenu {
 }
 pub struct Seasons {
     entries: Vec<(i64, usize)>,
+    choices: Vec<(String, Act)>,
+    anchor: Box4,
+    opened: std::time::Instant,
     focus: usize,
     first: usize,
     rows: Vec<Box4>,
@@ -83,14 +86,26 @@ impl Seasons {
             .min(9)
             .min(((above.max(below) - 16) / step).max(1) as usize);
         self.reveal(count);
-        let width = if w >= 2100 { 320 } else { 274 };
+        let width = if !self.choices.is_empty() {
+            340
+        } else if w >= 2100 {
+            320
+        } else {
+            274
+        };
         let height = 16 + count as i32 * step;
         let x = bx.min(w - width - 12).max(8);
-        let y = if below >= height || below >= above {
-            by + bh + 8
+        let offset = if style::reduced() {
+            0
         } else {
-            by - height - 8
+            (6. * (1. - (self.opened.elapsed().as_secs_f32() / 0.16).min(1.)).powi(2)) as i32
         };
+        let y = offset
+            + if below >= height || below >= above {
+                by + bh + 8
+            } else {
+                by - height - 8
+            };
         for spread in [6, 3] {
             d.soft_panel(
                 [
@@ -117,6 +132,39 @@ impl Seasons {
                     0xff000000 | style::mix(style::palette().2, accent(), 20),
                     16,
                 );
+            }
+            if let Some((label, action)) = self.choices.get(self.first + slot) {
+                let hot = self.first + slot == self.focus;
+                let profile = matches!(action,Act::Profile(id) if !id.is_empty());
+                let pad = if profile {
+                    let diameter = r[3] - 10;
+                    let avatar = [x + 15, r[1] + 5, diameter, diameter];
+                    d.soft_panel(
+                        avatar,
+                        0xff000000 | style::mix(style::palette().2, accent(), 32),
+                        diameter,
+                    );
+                    d.label(
+                        avatar,
+                        &label.chars().take(1).collect::<String>().to_uppercase(),
+                        16,
+                        FG,
+                        true,
+                        true,
+                    );
+                    diameter + 10
+                } else {
+                    0
+                };
+                d.label(
+                    [x + 18 + pad, r[1], width - 36 - pad, r[3]],
+                    label,
+                    if w >= 2100 { 19 } else { 16 },
+                    if hot { accent() } else { FG },
+                    hot,
+                    false,
+                );
+                continue;
             }
             if active {
                 d.glyph([x + 12, r[1], 30, r[3]], 0xe73e, 15, accent());
@@ -248,6 +296,40 @@ impl Ui {
             rows: vec![],
         }));
     }
+    pub unsafe fn choices(&mut self, choices: Vec<(String, Act)>) {
+        if choices.is_empty() {
+            self.hub.fx.toast("Nothing available yet");
+            return;
+        }
+        self.target = self.scroll;
+        let parent = GetParent(self.edits[0]);
+        if !parent.is_null() {
+            SetFocus(parent);
+        }
+        self.hub.ctx.popup = Some(Popup::Seasons(Seasons {
+            entries: vec![(0, 0); choices.len()],
+            choices,
+            anchor: [
+                if self.api.is_none() {
+                    625
+                } else {
+                    self.mouse.0.max(24)
+                },
+                self.mouse.1.max(78),
+                0,
+                0,
+            ],
+            opened: std::time::Instant::now(),
+            focus: 0,
+            first: 0,
+            rows: vec![],
+            wheel: 0,
+        }));
+    }
+    pub fn popup_moving(&self) -> bool {
+        !style::reduced()
+            && matches!(&self.hub.ctx.popup,Some(Popup::Seasons(m)) if m.opened.elapsed().as_millis()<180)
+    }
     pub fn open_seasons(&mut self) {
         let mut counts = std::collections::BTreeMap::new();
         for ep in self.hub.data["episodes"].as_array().into_iter().flatten() {
@@ -262,6 +344,9 @@ impl Ui {
             .unwrap_or(0);
         self.hub.ctx.popup = Some(Popup::Seasons(Seasons {
             entries: counts.into_iter().collect(),
+            choices: vec![],
+            anchor: [0; 4],
+            opened: std::time::Instant::now(),
             focus,
             first: 0,
             rows: vec![],
@@ -270,7 +355,11 @@ impl Ui {
     }
     pub unsafe fn popup_draw(&mut self, d: &Brush, w: i32, h: i32) {
         if let Some(Popup::Seasons(menu)) = self.hub.ctx.popup.as_mut() {
-            if let Some((button, _)) = self.hits.iter().find(|(_, a)| matches!(a, Act::Season)) {
+            if !menu.choices.is_empty() {
+                menu.draw(d, w, h, menu.anchor, -1)
+            } else if let Some((button, _)) =
+                self.hits.iter().find(|(_, a)| matches!(a, Act::Season))
+            {
                 menu.draw(d, w, h, *button, self.hub.season);
             } else {
                 self.hub.ctx.popup = None;
@@ -374,6 +463,14 @@ impl Ui {
                 _ => None,
             };
             if let Some(i) = choice {
+                if let Some((_, a)) = menu.choices.get(i).cloned() {
+                    self.hub.ctx.popup = None;
+                    self.action(a);
+                    return true;
+                }
+                if !style::reduced() {
+                    self.hub.fx.transition = Some(std::time::Instant::now());
+                }
                 self.hub.season = menu.entries[i].0;
                 self.hub.offset = 0;
             }

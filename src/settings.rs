@@ -37,6 +37,8 @@ pub struct Settings {
     pub checking: bool,
     pub update_status: String,
     pub update_available: bool,
+    pub downloaded: Option<update::Download>,
+    pub downloading: bool,
     pub repair_help: bool,
 }
 impl Settings {
@@ -55,6 +57,7 @@ impl Settings {
         self.serial = self.serial.wrapping_add(1);
         self.dashboard_pending = false;
         self.checking = false;
+        self.downloading = false;
         self.dashboard_web = false;
         self.dragging = false;
         self.scroll_track = None;
@@ -738,7 +741,11 @@ impl Ui {
                 y += 36;
                 let current = format!("Fynvi {}", env!("CARGO_PKG_VERSION"));
                 let status = if self.settings_state.checking {
-                    "Checking GitHub for updatesΓÇª".to_string()
+                    if self.settings_state.downloading {
+                        "Downloading and checking installer…".into()
+                    } else {
+                        "Checking GitHub for updates…".to_string()
+                    }
                 } else if self.settings_state.update_status.is_empty() {
                     "Check the official stable GitHub release.".into()
                 } else {
@@ -750,12 +757,13 @@ impl Ui {
                     Act::CheckUpdate,
                     None,
                     if self.settings_state.checking {
-                        "CheckingΓÇª"
+                        "Checking…"
                     } else {
                         "Check now"
                     }
                 );
                 if self.settings_state.update_available {
+                    item!("Windows installer","Checked against GitHub’s SHA-256. Windows may warn about the unsigned publisher.",Act::DownloadUpdate,None,if self.settings_state.downloaded.is_some(){"Install"}else if self.settings_state.downloading{"Downloading…"}else{"Download"});
                     item!(
                         "New version available",
                         "Open the official release page in your browser.",
@@ -984,6 +992,8 @@ impl Ui {
                 if !self.settings_state.checking {
                     self.settings_state.checking = true;
                     self.settings_state.update_available = false;
+                    self.settings_state.downloaded = None;
+                    self.settings_state.downloading = false;
                     let serial = self.settings_state.serial;
                     let tx = self.tx.clone();
                     thread::spawn(move || {
@@ -991,6 +1001,31 @@ impl Ui {
                     });
                 }
             }
+            Act::DownloadUpdate
+                if !self.settings_state.checking && self.settings_state.update_available =>
+            {
+                if let Some(ref installer) = self.settings_state.downloaded {
+                    if self.deck.is_some() {
+                        self.hub.fx.toast("Close playback before installing");
+                        return true;
+                    }
+                    self.settings_state.update_status = if installer.install().is_some() {
+                        "Setup opened. Close Fynvi before continuing."
+                    } else {
+                        "Setup did not start. Check again or view the release."
+                    }
+                    .into();
+                } else {
+                    self.settings_state.downloading = true;
+                    self.settings_state.checking = true;
+                    let serial = self.settings_state.serial;
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let _ = tx.send(Msg::Downloaded(serial, update::download()));
+                    });
+                }
+            }
+            Act::DownloadUpdate => {}
             Act::ReleasePage => update::open_release(),
             Act::Repair => {
                 self.settings_state.repair_help = !self.settings_state.repair_help;
