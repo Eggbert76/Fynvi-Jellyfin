@@ -37,12 +37,119 @@ impl Command {
         }
     }
 }
-pub struct Popup {
+pub enum Popup {
+    Item(ItemMenu),
+    Seasons(Seasons),
+}
+pub struct ItemMenu {
     item: Value,
     anchor: (i32, i32),
     commands: Vec<Command>,
     selected: Option<usize>,
     rows: Vec<Box4>,
+}
+pub struct Seasons {
+    entries: Vec<(i64, usize)>,
+    focus: usize,
+    first: usize,
+    rows: Vec<Box4>,
+    wheel: i32,
+}
+
+pub fn season_label(number: i64) -> String {
+    if number == 0 {
+        "Specials".into()
+    } else {
+        format!("Season {number}")
+    }
+}
+
+impl Seasons {
+    fn reveal(&mut self, count: usize) {
+        self.first = self
+            .first
+            .min(self.focus)
+            .max((self.focus + 1).saturating_sub(count))
+            .min(self.entries.len().saturating_sub(count));
+    }
+    unsafe fn draw(&mut self, d: &Brush, w: i32, h: i32, button: Box4, current: i64) {
+        let [bx, by, _, bh] = button;
+        let above = by - 88;
+        let below = h - by - bh - 18;
+        let step = if w >= 2100 { 50 } else { 42 };
+        let count = self
+            .entries
+            .len()
+            .min(9)
+            .min(((above.max(below) - 16) / step).max(1) as usize);
+        self.reveal(count);
+        let width = if w >= 2100 { 320 } else { 274 };
+        let height = 16 + count as i32 * step;
+        let x = bx.min(w - width - 12).max(8);
+        let y = if below >= height || below >= above {
+            by + bh + 8
+        } else {
+            by - height - 8
+        };
+        for spread in [6, 3] {
+            d.soft_panel(
+                [
+                    x - spread,
+                    y + 3 - spread,
+                    width + spread * 2,
+                    height + spread * 2,
+                ],
+                0x36000000,
+                32,
+            );
+        }
+        style::frost(d, [x, y, width, height], style::GLASS_CORNER);
+        self.rows.clear();
+        for (slot, &(number, episodes)) in
+            self.entries.iter().skip(self.first).take(count).enumerate()
+        {
+            let r = [x + 8, y + 8 + slot as i32 * step, width - 16, step - 2];
+            self.rows.push(r);
+            let active = number == current;
+            if self.first + slot == self.focus {
+                d.soft_panel(
+                    r,
+                    0xff000000 | style::mix(style::palette().2, accent(), 20),
+                    16,
+                );
+            }
+            if active {
+                d.glyph([x + 12, r[1], 30, r[3]], 0xe73e, 15, accent());
+            }
+            d.label(
+                [x + 44, r[1], width - 150, r[3]],
+                &season_label(number),
+                if w >= 2100 { 19 } else { 16 },
+                if active { accent() } else { FG },
+                true,
+                false,
+            );
+            let suffix = if episodes == 1 { "episode" } else { "episodes" };
+            d.label(
+                [x + width - 108, r[1], 92, r[3]],
+                &format!("{episodes} {suffix}"),
+                14,
+                DIM,
+                false,
+                true,
+            );
+        }
+        if count < self.entries.len() {
+            let track = height - 20;
+            let thumb = (track * count as i32 / self.entries.len() as i32).max(16);
+            let offset = (track - thumb) * self.first as i32 / (self.entries.len() - count) as i32;
+            d.soft_panel(
+                [x + width - 6, y + 10 + offset, 3, thumb],
+                0xaa000000 | DIM,
+                3,
+            );
+        }
+    }
 }
 #[derive(Default)]
 pub struct Context {
@@ -133,16 +240,44 @@ impl Ui {
         }
         commands.extend([Fav(v["UserData"]["IsFavorite"] != true), Info, Web]);
         self.target = self.scroll;
-        self.hub.ctx.popup = Some(Popup {
+        self.hub.ctx.popup = Some(Popup::Item(ItemMenu {
             item: v,
             anchor,
             commands,
             selected: None,
             rows: vec![],
-        });
+        }));
+    }
+    pub fn open_seasons(&mut self) {
+        let mut counts = std::collections::BTreeMap::new();
+        for ep in self.hub.data["episodes"].as_array().into_iter().flatten() {
+            *counts.entry(num(ep, "ParentIndexNumber")).or_insert(0usize) += 1;
+        }
+        if counts.is_empty() {
+            return;
+        }
+        let focus = counts
+            .keys()
+            .position(|&n| n == self.hub.season)
+            .unwrap_or(0);
+        self.hub.ctx.popup = Some(Popup::Seasons(Seasons {
+            entries: counts.into_iter().collect(),
+            focus,
+            first: 0,
+            rows: vec![],
+            wheel: 0,
+        }));
     }
     pub unsafe fn popup_draw(&mut self, d: &Brush, w: i32, h: i32) {
-        let Some(m) = self.hub.ctx.popup.as_mut() else {
+        if let Some(Popup::Seasons(menu)) = self.hub.ctx.popup.as_mut() {
+            if let Some((button, _)) = self.hits.iter().find(|(_, a)| matches!(a, Act::Season)) {
+                menu.draw(d, w, h, *button, self.hub.season);
+            } else {
+                self.hub.ctx.popup = None;
+            }
+            return;
+        }
+        let Some(Popup::Item(m)) = self.hub.ctx.popup.as_mut() else {
             return;
         };
         let a = 344;
@@ -191,7 +326,68 @@ impl Ui {
         }
     }
     pub unsafe fn popup_input(&mut self, message: u32, key: usize, pt: (i32, i32)) -> bool {
-        let Some(m) = self.hub.ctx.popup.as_mut() else {
+        if let Some(Popup::Seasons(menu)) = self.hub.ctx.popup.as_mut() {
+            let last = menu.entries.len() - 1;
+            let page = menu.rows.len().max(1);
+            let choice = match message {
+                WM_MOUSEMOVE | WM_LBUTTONUP => {
+                    let row = menu
+                        .rows
+                        .iter()
+                        .position(|r| inside(*r, pt))
+                        .map(|i| i + menu.first);
+                    if message == WM_MOUSEMOVE {
+                        if let Some(i) = row {
+                            return std::mem::replace(&mut menu.focus, i) != i;
+                        }
+                        return false;
+                    }
+                    row
+                }
+                WM_MOUSEWHEEL => {
+                    menu.wheel += (key >> 16) as i16 as i32;
+                    let delta = menu.wheel / 120;
+                    menu.wheel %= 120;
+                    if delta == 0 {
+                        return false;
+                    }
+                    let first = menu
+                        .first
+                        .saturating_add_signed(-delta as isize)
+                        .min(menu.entries.len().saturating_sub(page));
+                    menu.focus = first + menu.focus.saturating_sub(menu.first).min(page - 1);
+                    menu.first = first;
+                    return true;
+                }
+                WM_KEYDOWN if matches!(key, 13 | 32) => Some(menu.focus),
+                WM_KEYDOWN if (33..=40).contains(&key) => {
+                    menu.focus = match key {
+                        36 => 0,
+                        35 => last,
+                        33 => menu.focus.saturating_sub(page),
+                        34 => (menu.focus + page).min(last),
+                        38 | 37 => menu.focus.saturating_sub(1),
+                        _ => (menu.focus + 1).min(last),
+                    };
+                    return true;
+                }
+                _ => None,
+            };
+            if let Some(i) = choice {
+                self.hub.season = menu.entries[i].0;
+                self.hub.offset = 0;
+            }
+            self.hub.ctx.popup = None;
+            if message == WM_KEYDOWN {
+                self.key_focus = self
+                    .hits
+                    .iter()
+                    .find(|(_, a)| matches!(a, Act::Season))
+                    .map(|(r, _)| *r);
+            }
+            return true;
+        }
+        let Some(Popup::Item(m)) = self.hub.ctx.popup.as_mut() else {
             return false;
         };
         let old = m.selected;
@@ -217,7 +413,9 @@ impl Ui {
                 return true;
             }
         }
-        let m = self.hub.ctx.popup.take().unwrap();
+        let Some(Popup::Item(m)) = self.hub.ctx.popup.take() else {
+            return false;
+        };
         if let Some(cmd) = m.selected.map(|i| m.commands[i]) {
             self.run_item(m.item, cmd);
         }

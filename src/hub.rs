@@ -307,13 +307,24 @@ impl Ui {
                     .unwrap_or(0);
             }
             items.retain(|e| num(e, "ParentIndexNumber") == self.hub.season);
-            self.button(
-                d,
-                [left, y, 145, 36],
-                &format!("Season {}  ▾", self.hub.season),
-                Act::Season,
-                false,
+            let r = [left, y, 156, 36];
+            let open = matches!(self.hub.ctx.popup, Some(context::Popup::Seasons(_)));
+            style::glass(d, r, style::SMALL_CORNER, open || inside(r, self.mouse));
+            d.label(
+                [left + 6, y, 117, 36],
+                &context::season_label(self.hub.season),
+                16,
+                FG,
+                true,
+                true,
             );
+            d.glyph(
+                [left + 120, y, 28, 36],
+                if open { 0xe70e } else { 0xe70d },
+                13,
+                if open { accent() } else { FG },
+            );
+            self.hits.push((r, Act::Season));
         }
         if items.is_empty() {
             d.label(
@@ -465,27 +476,7 @@ impl Ui {
                 self.hub.offset = 0;
             }
             Act::More(i) => self.hub.offset = i,
-            Act::Season => {
-                let mut seasons: Vec<_> = self.hub.data["episodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|e| num(e, "ParentIndexNumber"))
-                    .collect();
-                seasons.sort();
-                seasons.dedup();
-                let pick = menu(
-                    h,
-                    &seasons
-                        .iter()
-                        .map(|s| format!("Season {s}"))
-                        .collect::<Vec<_>>(),
-                );
-                if pick > 0 {
-                    self.hub.season = seasons[pick - 1];
-                    self.hub.offset = 0;
-                }
-            }
+            Act::Season => self.open_seasons(),
             Act::SaveTitle => {
                 if let Some(v) = &self.detail {
                     let mut saved = self.hub.saved(&api);

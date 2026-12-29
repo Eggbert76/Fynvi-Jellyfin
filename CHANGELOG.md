@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.4
+
+- Choose seasons from a themed dropdown with episode counts, a tick beside the current season and a Specials entry when available.
+- Scroll longer lists or use the arrow keys, Home, End and Page Up/Down. Enter selects a season. Escape or clicking outside closes the list.
+
 ## 3.1.3
 
 - Keep video previews on Home. Opening a movie or series stops Spotlight, and hovering over episodes leaves their artwork still.

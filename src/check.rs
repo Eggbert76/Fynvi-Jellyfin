@@ -787,12 +787,59 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         .hits
         .iter()
         .any(|(_, a)| matches!(a,Act::Now(v) if v["Name"]=="Pilot")));
-    u.hub.season = 2;
+    u.action(Act::Season);
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.hub.ctx.popup.is_some());
+    u.popup_input(WM_KEYDOWN, 40, (0, 0));
+    u.popup_input(WM_KEYDOWN, 27, (0, 0));
+    assert_eq!(u.hub.season, 1);
+    assert!(u.hub.ctx.popup.is_none());
+    u.action(Act::Season);
+    u.render(&Brush(mem), 936, 555);
+    let button = u
+        .hits
+        .iter()
+        .find(|(_, a)| matches!(a, Act::Season))
+        .unwrap()
+        .0;
+    u.popup_input(
+        WM_LBUTTONUP,
+        0,
+        (button[0] + 50, button[1] + button[3] + 8 + 8 + 42 + 18),
+    );
+    assert_eq!(u.hub.season, 2);
     u.render(&Brush(mem), 936, 555);
     assert!(u
         .hits
         .iter()
         .any(|(_, a)| matches!(a,Act::Info(v) if v["Name"]=="Return")));
+    let original = u.hub.data.clone();
+    u.hub.data["episodes"] = Value::Array((0..=30).map(|n|json!({
+        "Id":format!("ep{n}"),"Name":"Test episode","Type":"Episode","ParentIndexNumber":n,"IndexNumber":1
+    })).collect());
+    u.action(Act::Season);
+    u.render(&Brush(mem), 936, 555);
+    u.popup_input(WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, (0, 0));
+    u.render(&Brush(mem), 936, 555);
+    u.popup_input(WM_KEYDOWN, 13, (0, 0));
+    assert_eq!(u.hub.season, 3);
+    u.action(Act::Season);
+    u.render(&Brush(mem), 936, 555);
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        dump(mem, 936, 555, "seasons");
+        u.render(&Brush(mem), 1920, 1080);
+        dump(mem, 1920, 1080, "seasons");
+    }
+    u.popup_input(WM_KEYDOWN, 35, (0, 0));
+    u.render(&Brush(mem), 936, 555);
+    u.popup_input(WM_KEYDOWN, 13, (0, 0));
+    assert_eq!(u.hub.season, 30);
+    u.action(Act::Season);
+    u.popup_input(WM_LBUTTONUP, 0, (1, 1));
+    assert!(u.hub.ctx.popup.is_none());
+    assert_eq!(u.hub.season, 30);
+    u.hub.data = original;
+    u.hub.season = 2;
     u.action(Act::SaveTitle);
     assert_eq!(u.hub.saved(u.api.as_ref().unwrap()).len(), 1);
     u.action(Act::SaveTitle);
