@@ -83,7 +83,7 @@ impl Api {
         ("Recently added movies","IncludeItemTypes=Movie&SortBy=DateCreated&SortOrder=Descending"),
         ("Recently added series","IncludeItemTypes=Series&SortBy=DateCreated&SortOrder=Descending"),
         ("Rediscover favourites","IncludeItemTypes=Movie,Series&Filters=IsFavorite&SortBy=DatePlayed&SortOrder=Ascending")]{
-            let items=self.list(&format!("/Items?UserId={u}&Recursive=true&Limit=24&Fields=Overview,Genres,MediaStreams,Studios,LocalTrailerCount&{query}"));
+            let items=self.list(&format!("/Items?UserId={u}&Recursive=true&Limit=24&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams,Studios,LocalTrailerCount&{query}"));
             if !items.is_empty(){rows.push((name.into(),items));}
         }
         let recent=seed.or_else(||self.list(&format!("/Items?UserId={u}&Recursive=true&IncludeItemTypes=Movie,Episode&IsPlayed=true&SortBy=DatePlayed&SortOrder=Descending&Limit=1")).into_iter().next());
@@ -94,7 +94,7 @@ impl Api {
                 (txt(&v, "SeriesId"), txt(&v, "SeriesName"))
             };
             let items = self.list(&format!(
-                "/Items/{}/Similar?UserId={u}&Limit=18&Fields=Overview,Genres,MediaStreams",
+                "/Items/{}/Similar?UserId={u}&Limit=18&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams",
                 enc(id)
             ));
             if !items.is_empty() {
@@ -344,7 +344,7 @@ match list(path) { Ok(items) if !items.is_empty() => sections.push((label.into()
                 clean_home(&mut sections);
             }
             Page::Browse(title, filter, start) => {
-                let v=self.get(&format!("/Items?UserId={u}&Recursive=true&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount&Limit=60&StartIndex={start}&{filter}"))?;
+                let v=self.get(&format!("/Items?UserId={u}&Recursive=true&EnableUserData=true&Fields=Overview,Genres,ItemCounts,RemoteTrailers,Studios,MediaStreams,LocalTrailerCount&Limit=60&StartIndex={start}&{filter}"))?;
                 let items = v["Items"].as_array().cloned().unwrap_or_default();
                 let total = v["TotalRecordCount"].as_u64().unwrap_or(0);
                 sections.push((format!("{title}    /    {total}"), items))

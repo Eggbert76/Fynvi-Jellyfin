@@ -1,5 +1,56 @@
 use super::*;
 use std::collections::HashMap;
+
+fn unwatched_count(item: &Value) -> Option<u64> {
+    let data = &item["UserData"];
+    if !matches!(txt(item, "Type"), "Series" | "Season") || data["Played"] == true {
+        return None;
+    }
+    data["UnplayedItemCount"].as_u64().filter(|&n| n > 0)
+}
+
+pub(crate) unsafe fn unwatched_badge(d: &Brush, [x, y, width, _]: Box4, item: &Value) {
+    let Some(count) = unwatched_count(item) else {
+        return;
+    };
+    let text = count.to_string();
+    let diameter = (width / 7).clamp(26, 34);
+    let font = diameter / 2 + 1;
+    let span = if count < 100 {
+        diameter
+    } else {
+        d.label_width(&text, font, true) + 14
+    };
+    let left = x + width - span - 9;
+    let top = y + 9;
+    d.soft_panel(
+        [left - 1, top, span + 2, diameter + 3],
+        0x60000a20,
+        diameter + 3,
+    );
+    let badge = [left, top, span, diameter];
+    d.soft_panel(badge, 0xff1553ac, diameter);
+    d.label(badge, &text, font, 0xffffff, true, true);
+}
+
+#[test]
+fn unwatched_counts_are_user_specific_and_only_for_series_or_seasons() {
+    let mut item = json!({"Type":"Series","ChildCount":42,"UserData":{}});
+    assert_eq!(unwatched_count(&item), None);
+    for n in [0, 1, 40, 100, 1536] {
+        item["UserData"]["UnplayedItemCount"] = json!(n);
+        assert_eq!(unwatched_count(&item), (n > 0).then_some(n));
+    }
+    item["Type"] = json!("Season");
+    assert_eq!(unwatched_count(&item), Some(1536));
+    item["UserData"]["Played"] = json!(true);
+    assert_eq!(unwatched_count(&item), None);
+    item["UserData"]["Played"] = json!(false);
+    for kind in ["Movie", "Episode", "Person"] {
+        item["Type"] = json!(kind);
+        assert_eq!(unwatched_count(&item), None);
+    }
+}
 pub enum Msg {
     DashboardAccess(u64, Res<bool>),
     PublicUpdate(u64, Res<(String, bool)>),
@@ -1840,6 +1891,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         self.hits.push((more, Act::Menu(v.clone())));
                         continue;
                     }
+                    unwatched_badge(d, [x, y, cw, ch], v);
                     if hot && txt(v, "Type") == "Series" {
                         self.hits.push((r, Act::Open(v.clone())));
                         self.icon_button(

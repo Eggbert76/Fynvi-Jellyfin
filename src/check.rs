@@ -283,6 +283,18 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     let mem = CreateCompatibleDC(dc);
     let bitmap = CreateCompatibleBitmap(dc, 3440, 1440);
     let old = SelectObject(mem, bitmap);
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        for (i, count) in [1, 40, 125, 1536, 0].into_iter().enumerate() {
+            let rect = [i as i32 * 164, 0, 164, 110];
+            u.sky.show(mem, rect);
+            unwatched_badge(
+                &Brush(mem),
+                rect,
+                &json!({"Type":"Series","UserData":{"UnplayedItemCount":count}}),
+            );
+        }
+        dump(mem, 820, 110, "counts");
+    }
     u.prefs = [true; 5];
     u.api = Some(Api::default());
     u.stack.push((Page::Home, 0));

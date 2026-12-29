@@ -189,10 +189,10 @@ pub fn detail(api: &Api, v: &Value) -> Value {
         )));
     }
     if txt(v, "Type") == "Person" {
-        result["similar"]=json!(api.list(&format!("/Items?PersonIds={id}&Recursive=true&UserId={u}&IncludeItemTypes=Movie,Series&Fields=Overview,Genres&Limit=60")));
+        result["similar"]=json!(api.list(&format!("/Items?PersonIds={id}&Recursive=true&UserId={u}&IncludeItemTypes=Movie,Series&EnableUserData=true&Fields=Overview,Genres,ItemCounts&Limit=60")));
     } else {
         result["similar"] = json!(api.list(&format!(
-            "/Items/{id}/Similar?UserId={u}&Fields=Overview,Genres,MediaStreams&Limit=24"
+            "/Items/{id}/Similar?UserId={u}&EnableUserData=true&Fields=Overview,Genres,ItemCounts,MediaStreams&Limit=24"
         )));
     }
     result
@@ -382,6 +382,9 @@ impl Ui {
                     d.panel([xx - 2, y + 47, card + 4, h + 4], accent(), 20)
                 }
                 self.poster(d, r, it, eps, false);
+                if !eps {
+                    unwatched_badge(d, r, it);
+                }
             }
             if eps {
                 let dur = num(it, "RunTimeTicks");

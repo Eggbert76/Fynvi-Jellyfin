@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.5
+
+- Series posters show a blue badge with the signed-in user's unwatched episode count when Jellyfin supplies it. Larger counts expand to fit. Fully watched titles keep their existing tick.
+
 ## 3.1.4
 
 - Choose seasons from a themed dropdown with episode counts, a tick beside the current season and a Specials entry when available.
