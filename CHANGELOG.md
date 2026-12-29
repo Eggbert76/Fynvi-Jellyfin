@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1
+
+- Movies and Series now have a single Filter dropdown beside the heading. It shows how many settings differ from the defaults and keeps sorting, view options and Reset all together.
+- Card hover responds immediately and eases over 85 ms using the display animation clock. Moving across a card's controls no longer restarts the lift.
+
 ## 3.2.0 — Cinema
 
 - F8 switches to larger cards and text. Controller Start toggles Cinema Mode while browsing. The D-pad and A/B also work in popovers.

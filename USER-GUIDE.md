@@ -1,10 +1,10 @@
-# Fynvi 3.2.0 — User guide
+# Fynvi 3.2.1 — User guide
 
 ## Cinema
 
 Press F8 while browsing or choose Explore > Cinema Mode. This enlarges library cards and text and enables controller navigation while active. Use the D-pad, A to choose and B to go back. Start toggles the layout outside playback. Press Ctrl+R on Home to resume the first unfinished item. Automatic previews stay on Home.
 
-Use the strip below Movies or Series to sort and filter. A–Z filters by starting letter. The Posters menu also offers List, Large and Compact. Reset clears that library's choices. These preferences are shared on this PC. Resolution and rating results depend on the server's indexed metadata. Series may have no resolution of their own.
+Choose Filter beside the Movies or Series heading to sort, filter or change view. A–Z filters by starting letter. The View menu also offers List, Large and Compact. Reset clears that library's choices. These preferences are shared on this PC. Resolution and rating results depend on the server's indexed metadata. Series may have no resolution of their own.
 
 Explore > Profiles > Add profile keeps the current sign-in for quick switching. Anyone using this Windows account can switch to its saved profiles. Each saved session uses Windows DPAPI. To remove one, switch to it and sign out. Profiles on the sign-in screen returns to another saved session.
 
@@ -14,7 +14,7 @@ During playback press T or open Audio or Subtitles and select Tools. Change spee
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-3.2.0-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-3.2.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 

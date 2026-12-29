@@ -80,6 +80,15 @@ impl Seasons {
         let above = by - 88;
         let below = h - by - bh - 18;
         let step = if w >= 2100 { 50 } else { 42 };
+        let step = if self
+            .choices
+            .iter()
+            .any(|(_, a)| matches!(a, Act::Pick("clear")))
+        {
+            step.min(((below - 22) / 9).max(34))
+        } else {
+            step
+        };
         let count = self
             .entries
             .len()
@@ -356,7 +365,26 @@ impl Ui {
     pub unsafe fn popup_draw(&mut self, d: &Brush, w: i32, h: i32) {
         if let Some(Popup::Seasons(menu)) = self.hub.ctx.popup.as_mut() {
             if !menu.choices.is_empty() {
-                menu.draw(d, w, h, menu.anchor, -1)
+                let filter = menu
+                    .choices
+                    .iter()
+                    .any(|(_, a)| matches!(a, Act::Pick("clear") | Act::Filter(..)));
+                let anchor = if filter {
+                    self.hits
+                        .iter()
+                        .find_map(|(r, a)| {
+                            matches!(a, Act::Pick("filters")).then_some([
+                                r[0] + r[2] - 340,
+                                r[1],
+                                340,
+                                r[3],
+                            ])
+                        })
+                        .unwrap_or(menu.anchor)
+                } else {
+                    menu.anchor
+                };
+                menu.draw(d, w, h, anchor, -1)
             } else if let Some((button, _)) =
                 self.hits.iter().find(|(_, a)| matches!(a, Act::Season))
             {
@@ -417,6 +445,13 @@ impl Ui {
     pub unsafe fn popup_input(&mut self, message: u32, key: usize, pt: (i32, i32)) -> bool {
         if let Some(Popup::Seasons(menu)) = self.hub.ctx.popup.as_mut() {
             let last = menu.entries.len() - 1;
+            if message == WM_KEYDOWN
+                && matches!(key, 27 | 37)
+                && matches!(menu.choices.first(), Some((_, Act::Filter(..))))
+            {
+                self.action(Act::Pick("filters"));
+                return true;
+            }
             let page = menu.rows.len().max(1);
             let choice = match message {
                 WM_MOUSEMOVE | WM_LBUTTONUP => {
@@ -448,7 +483,13 @@ impl Ui {
                     menu.first = first;
                     return true;
                 }
-                WM_KEYDOWN if matches!(key, 13 | 32) => Some(menu.focus),
+                WM_KEYDOWN
+                    if matches!(key, 13 | 32)
+                        || (key == 39
+                            && matches!(menu.choices.first(), Some((_, Act::Pick("sort"))))) =>
+                {
+                    Some(menu.focus)
+                }
                 WM_KEYDOWN if (33..=40).contains(&key) => {
                     menu.focus = match key {
                         36 => 0,

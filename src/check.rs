@@ -605,12 +605,21 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             .iter()
             .filter(|(_, a)| matches!(a, Act::Pick(_)))
             .count(),
-        9
+        1
     );
     if std::env::var_os("LUMA_PREVIEW").is_some() {
         dump(mem, 936, 555, "filters");
     }
-    u.action(Act::Pick("genre"));
+    u.action(Act::Pick("filters"));
+    u.render(&Brush(mem), 936, 555);
+    if std::env::var_os("LUMA_PREVIEW").is_some() {
+        dump(mem, 936, 555, "filtermenu");
+    }
+    u.popup_input(WM_KEYDOWN, 40, (0, 0));
+    u.popup_input(WM_KEYDOWN, 13, (0, 0));
+    u.render(&Brush(mem), 936, 555);
+    assert!(u.hub.ctx.popup.is_some());
+    u.popup_input(WM_KEYDOWN, 27, (0, 0));
     u.render(&Brush(mem), 936, 555);
     assert!(u.hub.ctx.popup.is_some());
     u.popup_input(WM_KEYDOWN, 27, (0, 0));

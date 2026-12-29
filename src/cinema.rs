@@ -167,6 +167,21 @@ impl Ui {
                     "Desktop layout"
                 });
             }
+            "filters" => {
+                if let Some((Page::Browse(n, ..), _)) = self.stack.last() {
+                    let c = &self.hub.config["library"][n];
+                    let mut rows = FIELDS
+                        .iter()
+                        .map(|&(key, label, default)| {
+                            let v = txt(c, key);
+                            let value = if v.is_empty() { default } else { v };
+                            (format!("{label}    ·    {value}"), Act::Pick(key))
+                        })
+                        .collect::<Vec<_>>();
+                    rows.push(("Reset all".into(), Act::Pick("clear")));
+                    self.choices(rows);
+                }
+            }
             "profiles" => self.profile_menu(),
             "surprise" => self.choices(
                 GENRES
@@ -234,40 +249,46 @@ impl Ui {
         }
     }
     pub(crate) unsafe fn filters(&mut self, d: &Brush, x: i32, y: i32, width: i32, name: &str) {
-        let c = self.hub.config["library"][name].clone();
-        let fields = [
-            ("sort", "Title"),
-            ("genre", "Genre"),
-            ("year", "Year"),
-            ("rating", "Rating"),
-            ("watched", "Status"),
-            ("quality", "Quality"),
-            ("letter", "A–Z"),
-            ("view", "Posters"),
-            ("clear", "Reset"),
-        ];
-        let step = ((width + 6) / fields.len() as i32).min(180);
-        for (i, (k, default)) in fields.iter().enumerate() {
-            let val = txt(&c, k);
-            let label = if val.is_empty() { default } else { val };
-            let r = [x + i as i32 * step, y, step - 6, 38];
-            style::glass(d, r, style::SMALL_CORNER, inside(r, self.mouse));
-            d.label(
-                [r[0] + 8, y, r[2] - 16, 38],
-                label,
-                if step < 115 { 14 } else { 16 },
-                if val.is_empty() || val == *default {
-                    FG
-                } else {
-                    accent()
-                },
-                true,
-                true,
-            );
-            self.hits.push((r, Act::Pick(k)));
-        }
+        let c = &self.hub.config["library"][name];
+        let count = FIELDS
+            .iter()
+            .filter(|&&(key, _, default)| {
+                let v = txt(c, key);
+                !v.is_empty() && v != default
+            })
+            .count();
+        let right = x + width;
+        let w = if count == 0 { 108 } else { 130 };
+        let r = [right - w, y + 3, w, 36];
+        let open = self.hub.ctx.popup.is_some();
+        style::glass(d, r, style::SMALL_CORNER, open || inside(r, self.mouse));
+        let ink = if count > 0 { accent() } else { FG };
+        d.glyph([r[0] + 8, r[1], 24, 36], 0xe71c, 15, ink);
+        let label = if count == 0 {
+            "Filter".to_owned()
+        } else {
+            format!("Filter · {count}")
+        };
+        d.label([r[0] + 32, r[1], w - 58, 36], &label, 16, ink, true, true);
+        d.glyph(
+            [right - 27, r[1], 20, 36],
+            if open { 0xe70e } else { 0xe70d },
+            12,
+            DIM,
+        );
+        self.hits.push((r, Act::Pick("filters")));
     }
 }
+const FIELDS: [(&str, &str, &str); 8] = [
+    ("sort", "Sort by", "Title"),
+    ("genre", "Genre", "Any genre"),
+    ("year", "Year", "Any year"),
+    ("rating", "Rating", "Any rating"),
+    ("watched", "Status", "Any status"),
+    ("quality", "Quality", "Any quality"),
+    ("letter", "A–Z", "Any letter"),
+    ("view", "View", "Posters"),
+];
 #[test]
 fn library_query() {
     let q = query(

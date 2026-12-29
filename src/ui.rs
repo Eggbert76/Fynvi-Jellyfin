@@ -162,7 +162,7 @@ pub struct Ui {
     pub feature: i32,
     pub offsets: HashMap<String, usize>,
     pub target: i32,
-    pub hover: f32,
+    pub hover_started: Option<std::time::Instant>,
     pub deck: Option<deck::Deck>,
     pub edits: [HWND; 4],
     pub tx: Sender<Msg>,
@@ -1727,8 +1727,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 }
             }
             if let Some(name) = library {
-                self.filters(d, l, yy, span, name);
-                yy += 54;
+                if yy + 42 >= 77 {
+                    self.filters(d, l, yy, span, name);
+                }
             }
             for (label, items) in &sections {
                 if items.is_empty()
@@ -1805,7 +1806,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 let line = ch + if resume { 30 } else { 2 * textsize + 49 };
                 if yy + 44 >= 77 && yy < height {
                     d.label(
-                        [l, yy, span - 102, 42],
+                        [l, yy, span - if library.is_some() { 145 } else { 102 }, 42],
                         label,
                         if width > 2050 { 34 } else { 24 },
                         FG,
@@ -1887,7 +1888,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     let r = [x, y, cw, line - 22];
                     let hot = !self.scrolling() && self.mouse.1 >= 77 && inside(r, self.mouse);
                     let lift = if hot && self.prefs[3] && !style::reduced() {
-                        (self.hover * 5.) as i32
+                        self.hover_started
+                            .map_or(4, |t| card_lift(t.elapsed().as_secs_f32()))
                     } else {
                         0
                     };
@@ -2894,7 +2896,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.scroll_motion.reset(self.scroll);
         }
         self.target = self.target.saturating_add(pixels).clamp(0, self.limit);
-        self.hover = 0.;
+        self.hover_started = None;
         self.art_fades.clear();
         self.key_focus = None;
         if !smooth {
@@ -2973,20 +2975,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             self.hub.since = std::time::Instant::now();
         }
-        if !self.scrolling()
-            && self.hover < 1.
-            && self.mouse.1 >= 77
-            && self
-                .hits
-                .iter()
-                .any(|(r, a)| inside(*r, self.mouse) && matches!(a, Act::Open(_)))
-        {
-            self.hover = if self.prefs[3] && !style::reduced() {
-                (self.hover + 0.22).min(1.)
-            } else {
-                1.
-            };
-            dirty = true
+        if let Some(start) = self.hover_started {
+            if self.scrolling()
+                || !self.prefs[3]
+                || style::reduced()
+                || start.elapsed().as_millis() >= 85
+            {
+                self.hover_started = None;
+            }
+            dirty = true;
         }
         let smooth = self.prefs[3] && !style::reduced();
         let now = std::time::Instant::now();
@@ -3391,6 +3388,17 @@ fn metadata(v: &Value, long: bool) -> String {
     bits.join("   •   ")
 }
 
+fn card_lift(seconds: f32) -> i32 {
+    let t = (seconds / 0.085).clamp(0., 1.);
+    (4. - 3. * (1. - t).powi(2)).round() as i32
+}
+#[test]
+fn hover_is_immediate_and_time_based() {
+    assert_eq!(card_lift(0.), 1);
+    assert_eq!(card_lift(0.042), 3);
+    assert_eq!(card_lift(0.085), 4);
+    assert_eq!(card_lift(0.25), 4);
+}
 fn margin(w: i32) -> i32 {
     (w / 40).clamp(20, 86)
 }

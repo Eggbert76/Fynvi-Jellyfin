@@ -312,7 +312,7 @@ pub unsafe fn launch() {
         feature: 0,
         offsets: Default::default(),
         target: 0,
-        hover: 0.,
+        hover_started: None,
         deck: None,
         edits,
         tx,
@@ -662,7 +662,16 @@ pub unsafe fn launch() {
                 u.hub.last_move = std::time::Instant::now();
                 draw = (std::mem::take(&mut u.hub.hidden) || idx != hit(u.mouse)) && !u.scrolling();
                 if draw {
-                    u.hover = 0.;
+                    let card = |point| {
+                        u.hits.iter().find_map(|(r, act)| {
+                            (matches!(act, Act::Open(_)) && inside(*r, point)).then_some(*r)
+                        })
+                    };
+                    let next = card(pt);
+                    if next != card(u.mouse) {
+                        u.hover_started = (next.is_some() && u.prefs[3] && !style::reduced())
+                            .then(std::time::Instant::now);
+                    }
                 }
                 u.mouse = pt;
                 SetCursor(LoadCursorW(
@@ -809,6 +818,7 @@ pub unsafe fn launch() {
             let ui = &guard.ui;
             let moving = IsIconic(h) == 0
                 && (ui.scrolling()
+                    || ui.hover_started.is_some()
                     || ui.hub.fx.tab_motion.is_some()
                     || ui.hub.fx.transition.is_some())
                 && ui.deck.as_ref().is_none_or(|d| d.docked)
@@ -824,6 +834,7 @@ pub unsafe fn launch() {
                 draw = true;
             }
             let fast = ui.deck.is_some()
+                || ui.hover_started.is_some()
                 || ui.scrolling()
                 || !ui.art_fades.is_empty()
                 || ui.hub.fx.startup.is_some()
