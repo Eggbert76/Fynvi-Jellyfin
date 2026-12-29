@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.3
+
+- Keep video previews on Home. Opening a movie or series stops Spotlight, and hovering over episodes leaves their artwork still.
+- Use higher-resolution backdrops on wide displays and carry artwork colours into the episode area when ambient lighting is enabled.
+- Replace the large details panel with tab navigation and larger episode cards, with viewing status when space permits.
+
 ## 3.1.2
 
 - Spotlight now sizes the More info button to its text and icon so the full label fits on wide and maximised windows.

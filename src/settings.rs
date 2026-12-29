@@ -510,7 +510,7 @@ impl Ui {
                 );
                 toggle!(
                     "Ambient lighting",
-                    "Adapt the spotlight lighting to the artwork.",
+                    "Use artwork colours on Home and title pages.",
                     Act::ConfigToggle("ambient"),
                     self.hub.enabled("ambient")
                 );
@@ -1048,7 +1048,6 @@ impl Ui {
                     let mut r = RECT::default();
                     GetClientRect(parent, &mut r);
                     self.preview.clear();
-                    self.hub.fx.inline.clear();
                     self.hub.seerr = false;
                     self.web_home = web::Web::open(
                         parent,

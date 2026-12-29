@@ -288,9 +288,6 @@ impl Preview {
     pub fn clear(&mut self) {
         *self = Self::default()
     }
-    pub fn matches(&self, item: &Value) -> bool {
-        self.id == txt(item, "Id")
-    }
     pub fn select(&mut self, item: &Value) {
         let id = txt(item, "Id");
         if self.id != id {
@@ -339,6 +336,7 @@ impl Preview {
     pub fn stopped(&self) -> bool {
         self.paused && self.end.is_none() && !self.failed
     }
+    #[cfg(test)]
     pub unsafe fn paint(&self, dc: HDC, r: Box4) {
         if let Some(frame) = &self.frame {
             frame.draw(dc, r, self.opacity, None)

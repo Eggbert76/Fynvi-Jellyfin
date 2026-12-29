@@ -53,8 +53,6 @@ pub struct Effects {
     pub transition: Option<Instant>,
     pub tab_motion: Option<(Instant, usize, usize)>,
     pub pulse: Option<Instant>,
-    pub hovered: Option<(Value, Instant, Box4)>,
-    pub inline: preview::Preview,
     pub last_id: String,
     pub logo: Option<Instant>,
     pub glows: std::collections::HashMap<String, u32>,

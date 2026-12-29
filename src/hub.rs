@@ -200,6 +200,9 @@ pub fn detail(api: &Api, v: &Value) -> Value {
 impl Ui {
     pub fn show_detail(&mut self, v: Value) {
         let Some(api) = self.api.clone() else { return };
+        self.preview.clear();
+        self.preview_manual = false;
+        self.spotlight = None;
         if let Some(old) = self.detail.replace(v.clone()) {
             if txt(&old, "Id") != txt(&v, "Id") {
                 self.hub.history.push(old)
@@ -236,12 +239,6 @@ impl Ui {
     ) {
         let series = txt(v, "Type") == "Series";
         let person = txt(v, "Type") == "Person";
-        style::glass(
-            d,
-            [x - 10, y - 7, width + 20, (height + 5).max(1)],
-            style::GLASS_CORNER,
-            false,
-        );
         let api = self.api.as_ref().unwrap();
         let saved = self.hub.saved(api).iter().any(|a| a["Id"] == v["Id"]);
         let mut left = x;
@@ -256,7 +253,24 @@ impl Ui {
             if (i == 0 && !series) || (person && i != 2) {
                 continue;
             }
-            self.button(d, [left, y, 128, 36], label, Act::Tab(i), self.hub.tab == i);
+            let tab = [left, y, 128, 36];
+            let selected = self.hub.tab == i;
+            d.label(
+                tab,
+                label,
+                if width > 2000 { 21 } else { 17 },
+                if selected || inside(tab, self.mouse) {
+                    FG
+                } else {
+                    DIM
+                },
+                selected,
+                true,
+            );
+            if selected {
+                d.soft_panel([left + 47, y + 34, 34, 3], 0xff000000 | accent(), 3);
+            }
+            self.hits.push((tab, Act::Tab(i)));
             left += 136;
         }
         let fav = v["UserData"]["IsFavorite"] == true;
@@ -317,10 +331,18 @@ impl Ui {
             return;
         }
         let eps = self.hub.tab == 0;
-        let cols = (width / if eps { 270 } else { 155 }).clamp(3, 12) as usize;
+        let cols =
+            (width / if eps { 320 } else { 155 }).clamp(3, if eps { 8 } else { 12 }) as usize;
         let step = (width - 76) / cols as i32;
         let begin = self.hub.offset.min(items.len().saturating_sub(cols));
-        let h = (height - 88).clamp(48, if eps { 185 } else { 230 });
+        let h = (height - 88).clamp(
+            48,
+            if eps {
+                ((step - 14) * 9 / 16).max(48)
+            } else {
+                230
+            },
+        );
         for (i, it) in items.iter_mut().skip(begin).take(cols).enumerate() {
             if self.hub.tab == 1 {
                 it["Type"] = json!("Person");
@@ -351,17 +373,6 @@ impl Ui {
                 self.poster(d, r, it, eps, false);
             }
             if eps {
-                if hot
-                    && self.prefs[4]
-                    && !style::reduced()
-                    && it["IsMissing"] != true
-                    && !matches!(txt(it, "LocationType"), "Virtual" | "Remote")
-                {
-                    self.hub.fx.hovered = Some((it.clone(), self.hub.last_move, r));
-                    if self.hub.fx.inline.matches(it) {
-                        self.hub.fx.inline.paint(d.0, r);
-                    }
-                }
                 let dur = num(it, "RunTimeTicks");
                 let done = num(&it["UserData"], "PlaybackPositionTicks");
                 if dur > 0 && (done > 0 || it["UserData"]["Played"] == true) {
@@ -382,11 +393,33 @@ impl Ui {
                 } else {
                     txt(it, "Name").into()
                 },
-                16,
+                if eps && width > 2000 { 20 } else { 16 },
                 if hot { accent() } else { FG },
                 true,
                 portrait,
             );
+            if eps && height >= h + 105 {
+                let runtime = num(it, "RunTimeTicks");
+                let played = it["UserData"]["Played"] == true;
+                let progress = num(&it["UserData"], "PlaybackPositionTicks");
+                let status = if played {
+                    "Watched".to_owned()
+                } else if progress > 0 && runtime > progress {
+                    format!("{} min left", (runtime - progress - 1) / 600_000_000 + 1)
+                } else if runtime > 0 {
+                    format!("{} min", (runtime - 1) / 600_000_000 + 1)
+                } else {
+                    String::new()
+                };
+                d.label(
+                    [tx, r[1] + h + 30, card, 23],
+                    &status,
+                    if width > 2000 { 16 } else { 14 },
+                    DIM,
+                    false,
+                    false,
+                );
+            }
             if portrait && height > card + 102 {
                 d.label(
                     [tx, r[1] + card + 27, step - 14, 22],

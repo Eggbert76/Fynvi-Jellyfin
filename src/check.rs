@@ -770,7 +770,8 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     u.render(&Brush(mem), 1920, 1080);
     assert!(u.hits.iter().any(|(_, act)| matches!(act, Act::Open(_))));
     assert!(!u.hits.iter().any(|(_, act)| matches!(act, Act::Play(_))));
-    assert!(u.spotlight.is_some());
+    assert!(u.spotlight.is_none() && !u.preview.selected());
+    assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Trailer)));
     u.hub.data = json!({"episodes":[{"Id":"episode0","Name":"Pilot","Type":"Episode","ParentIndexNumber":1,"IndexNumber":1},{"Id":"episode1","Name":"Return","Type":"Episode","ParentIndexNumber":2,"IndexNumber":1}],"similar":[]});
     u.render(&Brush(mem), 936, 555);
     assert!(u
@@ -779,6 +780,8 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         .any(|(r, a)| matches!(a,Act::Info(v) if v["Name"]=="Pilot") && r[1] + r[3] <= 555));
     if std::env::var_os("LUMA_PREVIEW").is_some() {
         dump(mem, 936, 555, "series");
+        u.render(&Brush(mem), 1920, 1080);
+        dump(mem, 1920, 1080, "series");
     }
     assert!(u
         .hits
@@ -811,6 +814,8 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     }
     u.render(&Brush(mem), 3440, 1440);
     assert!(u.hits.iter().any(|(_, a)| matches!(a, Act::Play(0))));
+    assert!(u.spotlight.is_none() && !u.preview.selected());
+    assert!(!u.hits.iter().any(|(_, a)| matches!(a, Act::Trailer)));
     SelectObject(mem, old);
     DeleteObject(bitmap);
     DeleteDC(mem);

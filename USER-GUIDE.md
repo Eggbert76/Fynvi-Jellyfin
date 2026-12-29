@@ -33,6 +33,8 @@ Use Back during playback to dock the video inside Fynvi, or press P during full-
 
 Home plays muted previews automatically when Settings > Playback > Autoplay previews is enabled. Use the preview control at the top-right of the spotlight to start, stop, replay or retry a clip. If a preview cannot be played, Fynvi falls back to artwork. Autoplay preferences are preserved when upgrading.
 
+Previews only play on Home. Opening a title stops its preview, and hovering over episodes keeps their images still. Select Play or Resume to start watching. Settings > Appearance > Ambient lighting uses colours from the poster or backdrop on title pages. Reduced transparency disables this effect.
+
 ## Version 2.6.0
 
 Open the gear to find five settings categories. Appearance offers themes, accent, artwork and motion; Playback contains previews, next-episode, GPU and controller options; Integrations holds Seerr and Discord; Connection holds your server address, proxy and Jellyfin Web; Updates & support contains update checks, the optional trusted signed update folder, repair instructions and diagnostics. Server activity, Dashboard and Sign out have separate entries in the sidebar. Dashboard verifies the current Jellyfin account's administrator permission and the embedded web dashboard may still require its own sign-in. Use the wheel or Page Up and Page Down to reveal additional controls. Changes save immediately except editable service values, which have Save and Cancel buttons.

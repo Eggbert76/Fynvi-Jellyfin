@@ -222,8 +222,6 @@ impl Ui {
         self.web_home = None;
         self.preview.clear();
         self.preview_manual = false;
-        self.hub.fx.inline.clear();
-        self.hub.fx.hovered = None;
         self.hub.ctx.popup = None;
         self.hub.ctx.queue.clear();
         self.hub.pending = None;
@@ -526,8 +524,6 @@ impl Ui {
             if let Some(api) = self.api.clone() {
                 self.settings_state.invalidate();
                 self.preview.clear();
-                self.hub.fx.inline.clear();
-                self.hub.fx.hovered = None;
                 self.spotlight = None;
                 self.target = self.scroll;
                 self.activity.begin(api, self.tx.clone());
@@ -718,7 +714,6 @@ impl Ui {
                 self.settings_state.invalidate();
                 self.settings_state.select(settings::Category::Appearance);
                 self.preview.clear();
-                self.hub.fx.inline.clear();
                 self.spotlight = None;
                 self.target = self.scroll;
             }
@@ -896,8 +891,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         };
                     ShowWindow(self.edits[3], SW_HIDE);
                     self.preview.clear();
-                    self.hub.fx.inline.clear();
-                    self.hub.fx.hovered = None;
                     self.spotlight = None;
                     port.subtitles = self.hub.enabled("subtitles");
                     port.subtitle_language = if txt(&self.hub.config, "subtitle_memory").is_empty()
@@ -1300,7 +1293,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
     }
     pub unsafe fn render(&mut self, d: &Brush, width: i32, height: i32) {
         self.hits.clear();
-        self.hub.fx.hovered = None;
         if let Some(t) = self.hub.fx.startup {
             style::splash(d, width, height, t);
             return;
@@ -1504,16 +1496,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let page = self.stack.last().map(|s| s.0.clone()).unwrap_or(Page::Home);
         let home = matches!(page, Page::Home);
         if let Some(v) = self.detail.clone() {
-            let h = ((height - 80) * 64 / 100).clamp(266, 840);
+            let h = ((height - 80) * 60 / 100).clamp(266, 840);
             let y = 78;
-            if (self.prefs[4] || self.preview_manual)
-                && matches!(txt(&v, "Type"), "Series" | "Movie")
-                && self.status.is_empty()
-            {
-                self.spotlight = Some(([0, y, width, h], v.clone(), 0, 0));
-                self.preview.select(&v);
-            }
-            self.banner(d, [0, y, width, h], &v, 0, 0);
+            self.hero(d, [0, y, width, h], &v, height - y - h);
             self.extra_panel(d, &v, l, y + h + 12, span, height - y - h - 12);
             if !self.status.is_empty() {
                 d.panel([l, y + h - 55, span, 55], PANEL, 14);
@@ -2598,35 +2583,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.hero_cache = Some(cache);
             return;
         }
-        self.hero(d, [l, yy, span, h], v, true);
-        if self.preview.available
-            && self.spotlight.is_some()
-            && (!self.hub.hidden || self.preview.paused)
-        {
-            let r = [l + span - 187, yy + 22, 163, 42];
-            let hot = inside(r, self.mouse);
-            d.panel(r, if hot { 0x253345 } else { 0x10151e }, 42);
-            let ink = if hot { accent() } else { FG };
-            d.glyph(
-                [r[0] + 7, r[1], 35, 42],
-                if self.preview.paused { 0xe72c } else { 0xe71a },
-                16,
-                ink,
-            );
-            d.label(
-                [r[0] + 40, r[1], 115, 42],
-                if self.preview.paused {
-                    "Replay preview"
-                } else {
-                    "Stop preview"
-                },
-                15,
-                ink,
-                true,
-                true,
-            );
-            self.hits.push((r, Act::Trailer));
-        }
     }
     pub fn scrolling(&self) -> bool {
         if self.activity.open || self.web_home.is_some() {
@@ -2678,7 +2634,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         }
         self.target = self.target.saturating_add(pixels).clamp(0, self.limit);
         self.hover = 0.;
-        self.hub.fx.hovered = None;
         self.art_fades.clear();
         self.key_focus = None;
         if !smooth {
@@ -2797,7 +2752,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         d.glyph(r, code, 17, if hot { accent() } else { FG });
         self.hits.push((r, act));
     }
-    unsafe fn hero(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, detail: bool) {
+    unsafe fn hero(&mut self, d: &Brush, [x, y, a, b]: Box4, v: &Value, below: i32) {
         let series = txt(v, "Type") == "Series";
         let ep = txt(v, "Type") == "Episode";
         let big = a > 1700 && b > 490;
@@ -2812,14 +2767,15 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let width = (a * 44 / 100).clamp(315, 930);
         let img = a;
         let edge = x + a - img;
-        let color = style::palette().1;
-        d.panel([x, y, a, b], color, 24);
+        let base_colour = style::palette().1;
+        d.panel([x, y, a, b], base_colour, 24);
         let rect = [edge, y, img, b];
 
         let key = if v["BackdropImageTags"][0].is_string() {
             format!(
-                "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
-                enc(txt(v, "Id"))
+                "/Items/{}/Images/Backdrop/0?maxWidth={}&quality=90",
+                enc(txt(v, "Id")),
+                if a > 1920 { 3840 } else { 1920 }
             )
         } else if ep && v["SeriesId"].is_string() && v["ImageTags"]["Primary"].is_null() {
             format!(
@@ -2835,10 +2791,27 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         if !matches!(self.art.get(&key), Some(Some(_))) {
             self.sky.show(d.0, rect);
         }
-        self.image(d, rect, key);
-        if self.spotlight.is_some() {
-            self.preview.paint(d.0, rect);
+        let mut hue = base_colour;
+        if self.hub.enabled("ambient") && !style::opaque() {
+            let poster = format!(
+                "/Items/{}/Images/Primary?maxWidth=400&quality=88",
+                enc(txt(v, "Id"))
+            );
+            for source in [&poster, &key] {
+                if let Some(Some(image)) = self.art.get(source) {
+                    hue = *self
+                        .hub
+                        .fx
+                        .glows
+                        .entry(source.clone())
+                        .or_insert_with(|| image.hue(d.0));
+                    break;
+                }
+            }
         }
+        let color = style::mix(base_colour, hue, 23);
+        let shore = style::mix(base_colour, hue, 14);
+        self.image(d, rect, key);
         let saved = SaveDC(d.0);
         let clip = CreateRoundRectRgn(x, y, x + a + 1, y + b + 1, 24, 24);
         SelectClipRgn(d.0, clip);
@@ -2854,18 +2827,32 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             color,
             false,
         );
-        d.wash([x, y + b / 3, a, b - b / 3], 0x00070910, 0xca070910, true);
+        d.wash(
+            [x, y + b / 2, a, b - b / 2],
+            shore,
+            0xff000000 | shore,
+            true,
+        );
         RestoreDC(d.0, saved);
         DeleteObject(clip);
+        d.wash(
+            [x, y + b, a, below],
+            0xff000000 | shore,
+            0xff000000 | base_colour,
+            true,
+        );
         if ph > 0 {
             let px = x + inset;
             let py = y + (b - ph) / 2;
-            for n in (1..=10).rev() {
-                d.panel(
-                    [px - n, py + 6 - n, pw + n * 2, ph + n * 2],
-                    style::mix(0x030508, style::palette().2, n as u32 * 4),
-                    20 + n * 2,
-                );
+            if hue != base_colour {
+                for n in (1..=12).rev() {
+                    let spread = n * (inset / 14).clamp(2, 5);
+                    d.soft_panel(
+                        [px - spread, py - spread, pw + 2 * spread, ph + 2 * spread],
+                        0x09000000 | hue,
+                        24 + 2 * spread,
+                    );
+                }
             }
             self.poster(d, [px, py, pw, ph], v, false, false);
         }
@@ -2883,39 +2870,16 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             17
         };
-        let maxh = if detail {
-            if big {
-                590
-            } else {
-                450
-            }
-        } else if big {
-            488
-        } else {
-            315
-        };
-        let maxh = if !detail && b >= 350 {
-            maxh.max((b - 18).min(if big { 612 } else { 508 }))
-        } else {
-            maxh
-        };
+        let maxh = if big { 590 } else { 450 };
         let top = y + (b - maxh).max(0) / 2 + if b < 350 { 18 } else { 26 };
         let caption = if txt(v, "Type") == "Person" {
             "BIOGRAPHY"
         } else if ep {
             txt(v, "SeriesName")
-        } else if detail && !self.preview.available {
-            if series {
-                "SERIES"
-            } else {
-                "MOVIE"
-            }
+        } else if series {
+            "SERIES"
         } else {
-            if self.preview.available && !self.preview.paused && self.spotlight.is_some() {
-                "M U T E D   P R E V I E W"
-            } else {
-                "S P O T L I G H T"
-            }
+            "MOVIE"
         };
         d.label(
             [left, top, width, 26],
@@ -2925,8 +2889,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             true,
             false,
         );
-        let th = if detail && b > 560 && title(v).chars().count() > width as usize * 2 / fs as usize
-        {
+        let th = if b > 560 && title(v).chars().count() > width as usize * 2 / fs as usize {
             fs * 2 + 12
         } else {
             fs + 18
@@ -2935,7 +2898,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             "/Items/{}/Images/Logo?maxWidth=780&format=Png",
             enc(txt(v, "Id"))
         );
-        let has = !ep && v["ImageTags"]["Logo"].is_string() && (self.prefs[1] || detail);
+        let has = !ep && v["ImageTags"]["Logo"].is_string();
         let th = if has && b > 460 {
             th.max(if big { 118 } else { 86 })
         } else {
@@ -2976,7 +2939,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let mut start = y2 + body + 20;
         let runtime = num(v, "RunTimeTicks");
         let played = pos(v);
-        if detail && !series && played > 0 && played < runtime && by - start > body + 52 {
+        if !series && played > 0 && played < runtime && by - start > body + 52 {
             let track = (width - 154).min(380);
             let fill = ((played as f64 / runtime as f64) * track as f64).round() as i32;
             d.soft_panel([left, start + 10, track, 5], 0x55ffffff, 5);
@@ -3011,7 +2974,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             return;
         }
         let p = pos(v);
-        let episode = if detail && series {
+        let episode = if series {
             self.hub.data["episodes"]
                 .as_array()
                 .and_then(|rows| {
@@ -3092,7 +3055,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             r,
             if let Some(e) = episode {
                 Act::Now(e)
-            } else if detail && !series {
+            } else if !series {
                 Act::Play(p)
             } else if series {
                 Act::Open(v.clone())
@@ -3100,7 +3063,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Act::Now(v.clone())
             },
         ));
-        if detail && !series && p > 0 {
+        if !series && p > 0 {
             self.button(
                 d,
                 [left + bw + 15, by, 141, btn],
@@ -3108,15 +3071,8 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Act::Play(0),
                 false,
             )
-        } else if !detail {
-            self.icon_button(
-                d,
-                [left + bw + 12, by, btn, btn],
-                0xe946,
-                Act::Info(v.clone()),
-            )
         }
-        if detail && ep && !txt(v, "SeriesId").is_empty() && a > 910 {
+        if ep && !txt(v, "SeriesId").is_empty() && a > 910 {
             self.button(
                 d,
                 [left + bw + if p > 0 { 170 } else { 15 }, by, 145, btn],

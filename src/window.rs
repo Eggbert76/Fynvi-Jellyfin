@@ -522,45 +522,29 @@ pub unsafe fn launch() {
                         draw |= u.animate();
                     }
                     if !u.scrolling() && u.deck.is_none() {
-                        let inline =
-                            u.hub.fx.hovered.clone().filter(|(_, t, _)| {
-                                t.elapsed().as_millis() > 550 && IsIconic(h) == 0
-                            });
-                        if let (Some((v, _, _)), Some(api)) = (inline, u.api.as_ref()) {
-                            let fx = &mut u.hub.fx;
-                            fx.inline.select(&v);
-                            if fx.inline.tick(api) {
-                                draw = true;
+                        if u.spotlight.is_some() && IsIconic(h) == 0 {
+                            if let Some((_, v, _, _)) = &u.spotlight {
+                                u.preview.select(v);
                             }
-                        } else {
-                            if u.hub.fx.inline.selected() {
-                                u.hub.fx.inline.clear();
-                                draw = true;
-                            }
-                            if u.spotlight.is_some() && IsIconic(h) == 0 {
-                                if let Some((_, v, _, _)) = &u.spotlight {
-                                    u.preview.select(v);
-                                }
-                                if let Some(api) = &u.api {
-                                    let had = u.preview.available;
-                                    let paused = u.preview.paused;
-                                    let update = u.preview.tick(api);
-                                    if update && !u.scrolling() {
-                                        if draw
-                                            || !had
-                                            || u.hub.fx.transition.is_some()
-                                            || paused != u.preview.paused
-                                        {
-                                            draw = true
-                                        } else {
-                                            banner = true;
-                                        }
+                            if let Some(api) = &u.api {
+                                let had = u.preview.available;
+                                let paused = u.preview.paused;
+                                let update = u.preview.tick(api);
+                                if update && !u.scrolling() {
+                                    if draw
+                                        || !had
+                                        || u.hub.fx.transition.is_some()
+                                        || paused != u.preview.paused
+                                    {
+                                        draw = true
+                                    } else {
+                                        banner = true;
                                     }
                                 }
-                            } else if !u.preview.paused && u.preview.selected() {
-                                draw |= u.preview.available;
-                                u.preview.clear();
                             }
+                        } else if !u.preview.paused && u.preview.selected() {
+                            draw |= u.preview.available;
+                            u.preview.clear();
                         }
                     }
                 }
@@ -794,7 +778,6 @@ pub unsafe fn launch() {
             u.hub.history.clear();
             u.status.clear();
             u.preview.clear();
-            u.hub.fx.inline.clear();
             u.hero_cache = None;
             draw = true;
         }
@@ -828,8 +811,7 @@ pub unsafe fn launch() {
                 || !ui.art_fades.is_empty()
                 || ui.hub.fx.startup.is_some()
                 || ui.hub.fx.transition.is_some()
-                || (ui.preview.selected() && !ui.preview.paused)
-                || ui.hub.fx.inline.selected();
+                || (ui.preview.selected() && !ui.preview.paused);
             let desired = if IsIconic(h) != 0 {
                 100
             } else if frames.active() {
