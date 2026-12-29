@@ -223,6 +223,14 @@ impl Brush {
         SelectObject(self.0, prev);
         SetDCBrushColor(self.0, old_colour);
     }
+    pub unsafe fn label_width(&self, text: &str, size: i32, bold: bool) -> i32 {
+        let old = SelectObject(self.0, label_font(size, bold));
+        let text = w(text);
+        let mut extent = SIZE::default();
+        GetTextExtentPoint32W(self.0, text.as_ptr(), text.len() as i32 - 1, &mut extent);
+        SelectObject(self.0, old);
+        extent.cx
+    }
     pub unsafe fn label(
         &self,
         [x, y, a, b]: Box4,

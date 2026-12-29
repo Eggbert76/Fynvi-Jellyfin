@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.2
+
+- Spotlight now sizes the More info button to its text and icon so the full label fits on wide and maximised windows.
+
 ## 3.1.1
 
 - Spotlight now samples up to seven distinct movies and series from your Jellyfin library each time Home loads. Press F5 on Home for another selection. Recently Added stays in date order.

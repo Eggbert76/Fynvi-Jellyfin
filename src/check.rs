@@ -448,6 +448,21 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
             .filter(|(r, a)| matches!(a, Act::Spotlight(_)) && r[1] > rect[3] / 2)
             .collect();
         assert_eq!(strip.len(), 7);
+        let info = u
+            .hits
+            .iter()
+            .find(|(_, a)| matches!(a, Act::Info(_)))
+            .unwrap()
+            .0;
+        let font = if width >= 2100 {
+            23
+        } else if width >= 1500 {
+            19
+        } else {
+            16
+        };
+        assert!(info[2] >= Brush(mem).label_width("More info", font, true) + font + 40);
+        assert!(info[0] + info[2] < strip[0].0[0]);
         assert!(strip.iter().all(|(rect, _)| rect[2] == strip[0].0[2]));
         assert!(strip.windows(2).all(|p| p[0].0[0] + p[0].0[2] < p[1].0[0]));
         if height >= 800 {

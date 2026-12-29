@@ -2337,15 +2337,9 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             btn,
         );
         // Measure the actual label and centre the icon/text as a single group.
-        let f = crate::paint::font(font + 1, true);
-        let prev = SelectObject(d.0, f);
-        let label_w = w(label);
-        let mut extent = SIZE::default();
-        GetTextExtentPoint32W(d.0, label_w.as_ptr(), label_w.len() as i32 - 1, &mut extent);
-        SelectObject(d.0, prev);
-        DeleteObject(f);
+        let label_width = d.label_width(label, font + 1, true);
         let icon_width = font + 4;
-        let group = icon_width + 9 + extent.cx;
+        let group = icon_width + 9 + label_width;
         let bx = button[0] + (button[2] - group) / 2;
         d.glyph(
             [bx, base, icon_width, btn],
@@ -2354,7 +2348,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             BG,
         );
         d.label(
-            [bx + icon_width + 9, base, extent.cx + 3, btn],
+            [bx + icon_width + 9, base, label_width + 3, btn],
             label,
             font + 1,
             BG,
@@ -2369,18 +2363,24 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 Act::Now(v.clone())
             },
         ));
-        let info = [left + button[2] + 10, base, btn * 2 + 32, btn];
+        // Text scales with window width, while button height follows the hero height.
+        let info_label = "More info";
+        let text_width = d.label_width(info_label, font, true) + 6;
+        let info_group = icon_width + 8 + text_width;
+        let info_width = (btn * 2 + 32).max(info_group + 28);
+        let info = [left + button[2] + 10, base, info_width, btn];
+        let ix = info[0] + (info_width - info_group) / 2;
         let info_hot = inside(info, self.mouse);
         style::glass(d, info, btn, info_hot);
         d.glyph(
-            [info[0] + 10, base, 26, btn],
+            [ix, base, icon_width, btn],
             0xe946,
             font,
             if info_hot { accent() } else { FG },
         );
         d.label(
-            [info[0] + 39, base, info[2] - 47, btn],
-            "More info",
+            [ix + icon_width + 8, base, text_width, btn],
+            info_label,
             font,
             FG,
             true,
