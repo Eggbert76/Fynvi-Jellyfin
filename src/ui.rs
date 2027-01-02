@@ -23,14 +23,29 @@ pub(crate) unsafe fn unwatched_badge(d: &Brush, [x, y, width, _]: Box4, item: &V
     };
     let left = x + width - span - 9;
     let top = y + 9;
-    d.soft_panel(
-        [left - 1, top, span + 2, diameter + 3],
-        0x60000a20,
-        diameter + 3,
-    );
     let badge = [left, top, span, diameter];
-    d.soft_panel(badge, 0xff1553ac, diameter);
-    d.label(badge, &text, font, 0xffffff, true, true);
+    // Keep the glass light-weight for dense poster grids. A small translucent
+    // accent halo and an inset dark glass surface stay legible over bright art
+    // without sampling or blurring each individual poster.
+    let opaque = style::opaque();
+    if !opaque {
+        d.soft_panel(
+            [left - 2, top - 2, span + 4, diameter + 4],
+            0x26000000 | accent(),
+            diameter + 4,
+        );
+    }
+    d.soft_panel(
+        badge,
+        (if opaque { 0xff000000 } else { 0x99000000 }) | style::mix(accent(), FG, 30),
+        diameter,
+    );
+    d.soft_panel(
+        [left + 1, top + 1, span - 2, diameter - 2],
+        (if opaque { 0xff000000 } else { 0xdc000000 }) | style::mix(0x09111c, accent(), 12),
+        diameter - 2,
+    );
+    d.label(badge, &text, font, FG, true, true);
 }
 
 #[test]
@@ -1540,11 +1555,20 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         resume: bool,
     ) {
         let id = txt(v, "Id");
-        let key = format!(
-            "/Items/{}/Images/Primary?maxWidth={}&quality=88",
-            enc(id),
-            if wide { 720 } else { 400 }
+        let local = hub::image_path(
+            v,
+            "Primary",
+            &format!("maxWidth={}&quality=88", if wide { 720 } else { 400 }),
         );
+        let online = (!cfg!(test)
+            && self.hub.enabled("online_posters")
+            && matches!(txt(v, "Type"), "Movie" | "Series"))
+        .then(|| hub::online_key(&local));
+        let key = online
+            .as_ref()
+            .filter(|k| matches!(self.art.get(*k), Some(Some(_))))
+            .cloned()
+            .unwrap_or_else(|| local.clone());
         // A fully drawn poster covers the placeholder lettering; don't
         // measure and rasterise text that won't be visible this frame.
         if !self.art.get(&key).is_some_and(|img| img.is_some())
@@ -1570,7 +1594,17 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         if id.is_empty() {
             return;
         }
+        if key != local && self.art_fades.contains_key(&key) {
+            self.card_image(d, r, local.clone(), resume);
+        }
         self.card_image(d, r, key, resume);
+        // Existing server artwork is available immediately. Internet lookups
+        // use spare capacity and never take all five normal artwork slots.
+        if let Some(online) = online.filter(|k| !self.art.contains_key(k)) {
+            if self.art.contains_key(&local) && self.jobs < 2 && !self.scrolling() {
+                self.request_art(online);
+            }
+        }
     }
     unsafe fn image(&mut self, d: &Brush, r: Box4, key: String) {
         self.card_image(d, r, key, false)
@@ -1618,7 +1652,10 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             }
             return;
         }
-        if self.jobs >= 5 {
+        self.request_art(key);
+    }
+    fn request_art(&mut self, key: String) {
+        if self.jobs >= 5 || self.art.contains_key(&key) {
             return;
         }
         let tx = self.tx.clone();
@@ -1949,7 +1986,6 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                 self.reels = features
                     .iter()
                     .map(|v| {
-                        let id = enc(txt(v, "Id"));
                         let image = if v["BackdropImageTags"][0].is_string() {
                             "Backdrop/0"
                         } else {
@@ -1957,7 +1993,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         };
                         (
                             txt(v, "Name").to_owned(),
-                            format!("/Items/{id}/Images/{image}?maxWidth=240&quality=85"),
+                            hub::image_path(v, image, "maxWidth=240&quality=85"),
                         )
                     })
                     .collect();
@@ -2071,7 +2107,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     d.label(
                         [l, yy, span - if library.is_some() { 145 } else { 102 }, 42],
                         label,
-                        if width > 2050 { 34 } else { 24 },
+                        if width > 2050 { 34 } else { 26 },
                         FG,
                         true,
                         false,
@@ -2119,7 +2155,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             [l + 104, r[1] + 42, span - 140, 26],
                             &format!(
                                 "{}    {}",
-                                metadata(v, false),
+                                library_metadata(v, library),
                                 badges(v)
                                     .iter()
                                     .map(|b| b.0.clone())
@@ -2188,10 +2224,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                     }
                     let episode = txt(v, "Type") == "Episode";
                     if wide && !episode && v["BackdropImageTags"][0].is_string() {
-                        let key = format!(
-                            "/Items/{}/Images/Backdrop/0?maxWidth=900&quality=88",
-                            enc(txt(v, "Id"))
-                        );
+                        let key = hub::image_path(v, "Backdrop/0", "maxWidth=900&quality=88");
                         if !matches!(self.art.get(&key), Some(Some(_)))
                             || self.art_fades.contains_key(&key)
                         {
@@ -2286,23 +2319,42 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                             txt(v, "Name")
                         };
                         let sub = if episode {
-                            title(v)
+                            txt(v, "Name").to_owned()
                         } else {
                             metadata(v, false)
                         };
+                        let title_y = if episode {
+                            bottom - 3 * size - 20
+                        } else {
+                            bottom - 2 * size - 16
+                        };
                         d.label(
-                            [x + pad, bottom - 2 * size - 16, cap, size + 7],
+                            [x + pad, title_y, cap, size + 7],
                             name,
-                            size + 1,
+                            size + 3,
                             FG,
                             true,
                             false,
                         );
+                        if episode {
+                            d.label(
+                                [x + pad, title_y + size + 8, cap, size + 3],
+                                &format!(
+                                    "S{:02}  E{:02}",
+                                    num(v, "ParentIndexNumber"),
+                                    num(v, "IndexNumber")
+                                ),
+                                (size - 5).max(13),
+                                0xd0d9e6,
+                                true,
+                                false,
+                            );
+                        }
                         d.label(
                             [x + pad, bottom - size - 6, cap, size + 6],
                             &sub,
-                            size - 2,
-                            0xcad2e0,
+                            size - 1,
+                            0xe0e5ef,
                             false,
                             false,
                         );
@@ -2372,7 +2424,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
                         let sub = if episode {
                             title(v)
                         } else {
-                            metadata(v, false)
+                            library_metadata(v, library)
                         };
                         d.label(
                             [x, y + ch + textsize + 19, cw, textsize + 6],
@@ -2679,10 +2731,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
             self.image(
                 d,
                 full,
-                format!(
-                    "/Items/{}/Images/{kind}?maxWidth=1920&quality=90",
-                    enc(txt(v, "Id"))
-                ),
+                hub::image_path(v, kind, "maxWidth=1920&quality=90"),
             );
         }
         if show_art {
@@ -2735,10 +2784,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         });
         let logo_w = (a * 41 / 100).clamp(380, 1180) - offset;
         let logo_top = top + offset;
-        let logo = format!(
-            "/Items/{}/Images/Logo?maxWidth=1280&format=Png",
-            enc(txt(v, "Id"))
-        );
+        let logo = hub::image_path(v, "Logo", "maxWidth=1280&format=Png");
         let available = v["ImageTags"]["Logo"].is_string();
         if !available || !matches!(self.art.get(&logo), Some(Some(_))) {
             d.label(
@@ -3312,32 +3358,33 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         let rect = [edge - 16, top_edge, img + 32, art_h];
 
         let key = if v["BackdropImageTags"][0].is_string() {
-            format!(
-                "/Items/{}/Images/Backdrop/0?maxWidth={}&quality=90",
-                enc(txt(v, "Id")),
-                if a > 1920 { 3840 } else { 1920 }
+            hub::image_path(
+                v,
+                "Backdrop/0",
+                &format!("maxWidth={}&quality=90", if a > 1920 { 3840 } else { 1920 }),
             )
         } else if ep && v["SeriesId"].is_string() && v["ImageTags"]["Primary"].is_null() {
-            format!(
-                "/Items/{}/Images/Backdrop/0?maxWidth=1920&quality=90",
-                enc(txt(v, "SeriesId"))
+            hub::tagged_image(
+                txt(v, "SeriesId"),
+                "Backdrop/0",
+                "maxWidth=1920&quality=90",
+                v["ParentBackdropImageTags"][0].as_str(),
             )
         } else {
-            format!(
-                "/Items/{}/Images/Primary?maxWidth=1280&quality=90",
-                enc(txt(v, "Id"))
-            )
+            hub::image_path(v, "Primary", "maxWidth=1280&quality=90")
         };
         if !matches!(self.art.get(&key), Some(Some(_))) {
             self.sky.show(d.0, rect);
         }
         let mut hue = base_colour;
         if self.hub.enabled("ambient") && !style::opaque() {
-            let poster = format!(
-                "/Items/{}/Images/Primary?maxWidth=400&quality=88",
-                enc(txt(v, "Id"))
-            );
-            for source in [&poster, &key] {
+            let poster = hub::image_path(v, "Primary", "maxWidth=400&quality=88");
+            let online = if self.hub.enabled("online_posters") {
+                hub::online_key(&poster)
+            } else {
+                poster.clone()
+            };
+            for source in [&online, &poster, &key] {
                 if let Some(Some(image)) = self.art.get(source) {
                     hue = *self
                         .hub
@@ -3464,10 +3511,7 @@ _=>self.action(Act::Go(Page::Browse(name,format!("ParentId={}&IncludeItemTypes=M
         } else {
             fs + 18
         };
-        let logo = format!(
-            "/Items/{}/Images/Logo?maxWidth=780&format=Png",
-            enc(txt(v, "Id"))
-        );
+        let logo = hub::image_path(v, "Logo", "maxWidth=780&format=Png");
         let has = !ep && v["ImageTags"]["Logo"].is_string();
         let th = if has && b > 460 {
             th.max(if big { 118 } else { 86 })
@@ -3726,6 +3770,34 @@ fn metadata(v: &Value, long: bool) -> String {
         }
     }
     bits.join("   •   ")
+}
+
+fn library_metadata(v: &Value, library: Option<&str>) -> String {
+    if library == Some("Series") && txt(v, "Type") == "Series" {
+        let year = num(v, "ProductionYear");
+        return if year > 0 {
+            year.to_string()
+        } else {
+            String::new()
+        };
+    }
+    metadata(v, false)
+}
+
+#[test]
+fn series_library_caption_omits_redundant_type() {
+    let show = json!({"Type":"Series","ProductionYear":2024});
+    assert_eq!(library_metadata(&show, Some("Series")), "2024");
+    assert!(library_metadata(&show, None).contains("Series"));
+    assert_eq!(
+        library_metadata(&json!({"Type":"Series"}), Some("Series")),
+        ""
+    );
+    let movie = json!({"Type":"Movie","ProductionYear":2024,"RunTimeTicks":54000000000i64});
+    assert_eq!(
+        library_metadata(&movie, Some("Movies")),
+        metadata(&movie, false)
+    );
 }
 
 fn card_lift(seconds: f32) -> i32 {

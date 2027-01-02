@@ -1,4 +1,4 @@
-# Fynvi 4.1.1 — User guide
+# Fynvi 4.1.3 — User guide
 
 ## Connected
 
@@ -40,7 +40,7 @@ During playback press T or open Audio or Subtitles and select Tools. Change spee
 
 Close and uninstall any old per-user MSI edition of Luma using Windows Settings > Apps > Installed apps. Your existing Jellyfin session, watchlist, preferences and artwork cache under %LOCALAPPDATA%\Luma are preserved. Fynvi reuses an existing Luma profile in place; fresh profiles use %LOCALAPPDATA%\Fynvi. For existing machine-wide installations keep the detected directory when upgrading. If the old MSI was installed under a different Windows account, uninstall it from that account.
 
-Run Fynvi-4.1.1-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
+Run Fynvi-4.1.3-Setup.exe, approve the Windows administrator prompt, and follow the setup wizard. The default installation folder is C:\Program Files\Fynvi. You can choose the destination and whether to create a desktop shortcut. Setup downloads and verifies the native playback engine and Microsoft WebView2 components before completing. Internet access is required during setup; no other Jellyfin client is needed. The installed DLLs live beside Fynvi.exe and are removed with Fynvi. The shared Microsoft Evergreen WebView2 Runtime is retained. No runtime setup prompt appears on first launch. To repair the installation, rerun the installer. Use Windows Settings > Apps > Installed apps to uninstall. Personal data stays in AppData. The old per-user runtime cache, if present, is no longer used and can be removed separately while Fynvi is closed. The installer is unsigned.
 
 Enter the Jellyfin root address, for example http://192.168.1.50:8096 or http://[::1]:8096. Addresses without a scheme use HTTPS; specify http:// explicitly for a trusted local HTTP server. Replace the example with your server address. Use HTTPS outside a trusted home network. HTTP sends credentials and video unencrypted. Only connect to a trusted server. Use the final address without redirects or /web. DNS names, IPv4 and bracketed IPv6 addresses work. Reverse proxy subpaths are supported.
 
@@ -160,3 +160,9 @@ For public releases, use Updates & support > Check now. Fynvi checks GitHub with
 Build with stable Rust targeting x86_64-pc-windows-msvc and the Windows SDK. Use cargo build --release --locked and cargo test --release --locked. Tests need the media and web runtimes. Set LUMA_BENCH=1 to include synthetic Home scroll timing. LUMA_SIGNED_TEST can point at a matching release executable with its adjacent signature to exercise the signature checks.
 
 The source includes the public verification key and the signing script. The private key stays in the publisher workspace under work\publisher.dpapi protected by Windows DPAPI. Keep it private. Future builds in that workspace can be signed with .\sign-release.ps1 -Exe <path> -Version X.Y.Z. A new publisher must initialise a separate key pair in a separate source tree without an existing public key before compiling the first release. Existing builds will only trust their original key.
+
+## Artwork sources
+
+Settings > Appearance > Prefer online posters uses current TMDB movie and series posters through Jellyfin's configured remote artwork providers or connected Seerr. Requests for poster images go to TMDB's image CDN without Jellyfin credentials. Your selected server artwork remains intact. Unavailable online images fall back to Jellyfin. Switch the option off to use server artwork only. Press F5 after updating server artwork to reload metadata and its image revision tags.
+
+Poster artwork supplied by The Movie Database (TMDB). This product uses the TMDB API but is not endorsed or certified by TMDB.

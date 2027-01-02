@@ -21,13 +21,22 @@ pub fn rgb(c: u32) -> u32 {
 pub fn inside([x, y, a, b]: Box4, (i, j): (i32, i32)) -> bool {
     i >= x && i < x + a && j >= y && j < y + b
 }
+pub(crate) fn text_weight(size: i32, bold: bool) -> i32 {
+    if !bold {
+        400
+    } else if size >= 26 {
+        700
+    } else {
+        600
+    }
+}
 pub unsafe fn font(size: i32, bold: bool) -> HFONT {
     CreateFontW(
         -size,
         0,
         0,
         0,
-        if bold { 650 } else { 400 },
+        text_weight(size, bold),
         0,
         0,
         0,
@@ -36,12 +45,7 @@ pub unsafe fn font(size: i32, bold: bool) -> HFONT {
         0,
         5,
         0,
-        w(if bold {
-            "Segoe UI Semibold"
-        } else {
-            "Segoe UI"
-        })
-        .as_ptr(),
+        w("Segoe UI").as_ptr(),
     )
 }
 struct FontCache(std::collections::HashMap<(i32, bool), HFONT>);

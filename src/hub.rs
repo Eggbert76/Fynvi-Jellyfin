@@ -50,6 +50,127 @@ pub(crate) fn hash(v: impl Hash) -> String {
     v.hash(&mut h);
     format!("{:016x}", h.finish())
 }
+/// Jellyfin's image tags change whenever the server replaces its artwork.
+/// Include them in both RAM and disk cache keys.
+pub(crate) fn image_path(v: &Value, kind: &str, query: &str) -> String {
+    let tag = if kind == "Backdrop/0" {
+        v["BackdropImageTags"][0].as_str()
+    } else {
+        v["ImageTags"][kind].as_str()
+    };
+    tagged_image(txt(v, "Id"), kind, query, tag)
+}
+pub(crate) fn tagged_image(id: &str, kind: &str, query: &str, tag: Option<&str>) -> String {
+    let path = format!("/Items/{}/Images/{kind}?{query}", enc(id));
+    match tag.filter(|t| !t.is_empty()) {
+        Some(t) => format!("{path}&tag={}", enc(t)),
+        None => path,
+    }
+}
+pub(crate) fn online_key(path: &str) -> String {
+    let day = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        / 86400;
+    format!("{path}&fynviOnline={day}")
+}
+/// Accept only image paths on TMDB's HTTPS CDN. Never send a Jellyfin token
+/// to a remote provider, follow redirects, or contact arbitrary hosts.
+fn tmdb_poster_path(url: &str, width: u32) -> Option<String> {
+    let rest = url.strip_prefix("https://image.tmdb.org/t/p/")?;
+    let (size, name) = rest.split_once('/')?;
+    if !(size == "original"
+        || size
+            .strip_prefix('w')
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+        || name.len() > 160
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        || !name.ends_with(".jpg")
+    {
+        return None;
+    }
+    Some(format!(
+        "/t/p/{}/{name}",
+        if width > 500 { "w780" } else { "w500" }
+    ))
+}
+fn online_poster(api: &Api, path: &str) -> Vec<u8> {
+    let Some((item, _)) = path
+        .strip_prefix("/Items/")
+        .and_then(|s| s.split_once("/Images/Primary?"))
+    else {
+        return vec![];
+    };
+    // A permission failure here is optional and must not expire the real session.
+    let mut lookup = api.clone();
+    lookup.expired = Default::default();
+    let data = lookup
+        .get(&format!(
+            "/Items/{item}/RemoteImages?type=Primary&limit=20&includeAllLanguages=false"
+        ))
+        .unwrap_or(Value::Null);
+    let width = path
+        .split("maxWidth=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(400);
+    let remote = data["Images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|v| tmdb_poster_path(txt(v, "Url"), width));
+    // Connected Seerr is an alternative source when the server's remote image
+    // endpoint requires administrator access. It uses existing credentials.
+    let remote = remote.or_else(|| {
+        let options: Value =
+            serde_json::from_slice(&fs::read(root().join("options.json")).ok()?).ok()?;
+        let url = txt(&options, "seerr");
+        if url.is_empty() || lookup.cancelled() {
+            return None;
+        }
+        let id = item;
+        // Jellyfin item IDs in this route are UUIDs; refuse anything else.
+        if !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return None;
+        }
+        let poster = services::poster(&lookup, url, id)?;
+        tmdb_poster_path(&poster, width)
+    });
+    let Some(remote) = remote else { return vec![] };
+    let bytes = Api::online_image(&remote, api.cancel.clone()).unwrap_or_default();
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        bytes
+    } else {
+        vec![]
+    }
+}
+#[test]
+fn artwork_revision_and_remote_safety() {
+    let a = json!({"Id":"film","ImageTags":{"Primary":"old","Logo":"logo"},"BackdropImageTags":["back"]});
+    let mut b = a.clone();
+    b["ImageTags"]["Primary"] = json!("new");
+    assert_ne!(
+        image_path(&a, "Primary", "maxWidth=400"),
+        image_path(&b, "Primary", "maxWidth=400")
+    );
+    assert_eq!(
+        image_path(&a, "Logo", "format=Png"),
+        "/Items/film/Images/Logo?format=Png&tag=logo"
+    );
+    assert!(image_path(&a, "Backdrop/0", "maxWidth=1920").ends_with("&tag=back"));
+    assert_eq!(
+        tmdb_poster_path("https://image.tmdb.org/t/p/original/abc.jpg", 400).as_deref(),
+        Some("/t/p/w500/abc.jpg")
+    );
+    assert!(
+        tmdb_poster_path("https://image.tmdb.org.evil.test/t/p/original/abc.jpg", 400).is_none()
+    );
+    assert!(tmdb_poster_path("https://image.tmdb.org/t/p/original/../abc.jpg", 400).is_none());
+}
 pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
     if cfg!(test) {
         return api.raw(path, None).unwrap_or_default();
@@ -61,15 +182,22 @@ pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
             && m.modified()
                 .ok()
                 .and_then(|t| t.elapsed().ok())
-                .is_some_and(|e| e.as_secs() < 604800)
+                .is_some_and(|e| e.as_secs() < if m.len() == 0 { 1800 } else { 604800 })
         {
             if let Ok(bytes) = fs::read(&file) {
                 return bytes;
             }
         }
     }
-    let bytes = api.raw(path, None).unwrap_or_default();
-    if !bytes.is_empty() {
+    let online = path.split_once("&fynviOnline=").map(|(path, _)| path);
+    let bytes = if let Some(path) = online {
+        online_poster(api, path)
+    } else {
+        api.raw(path, None).unwrap_or_default()
+    };
+    // Cache missing online artwork too, so unavailable providers don't get
+    // requested on every library navigation. The dated key expires daily.
+    if !api.cancelled() && (!bytes.is_empty() || online.is_some()) {
         let _ = fs::create_dir_all(&dir);
         let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
         if fs::write(&tmp, &bytes).is_ok() {
@@ -91,9 +219,9 @@ pub fn artwork(api: &Api, path: &str) -> Vec<u8> {
                 .collect();
             files.sort();
             let mut size = 0;
-            for (_, n, p) in files.into_iter().rev() {
+            for (i, (_, n, p)) in files.into_iter().rev().enumerate() {
                 size += n;
-                if size > 256 * 1024 * 1024 {
+                if i >= 4096 || size > 256 * 1024 * 1024 {
                     let _ = fs::remove_file(p);
                 }
             }

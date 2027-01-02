@@ -513,6 +513,12 @@ impl Ui {
                     self.prefs[2]
                 );
                 toggle!(
+                    "Prefer online posters",
+                    "Use available TMDB posters without changing Jellyfin.",
+                    Act::ConfigToggle("online_posters"),
+                    self.hub.enabled("online_posters")
+                );
+                toggle!(
                     "Ambient lighting",
                     "Use artwork colours on Home and title pages.",
                     Act::ConfigToggle("ambient"),
@@ -930,6 +936,12 @@ impl Ui {
                     None,
                     "Refresh"
                 );
+                flush!();
+                y += 12;
+                self.settings_section(d, x, y, w, "Artwork credits");
+                y += 36;
+                d.label([x, y, w, 74], "Poster artwork supplied by The Movie Database (TMDB). This product uses the TMDB API but is not endorsed or certified by TMDB.", 15, DIM, false, false);
+                y += 82;
             }
         }
         flush!();

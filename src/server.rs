@@ -142,6 +142,21 @@ impl Api {
         };
         api.request_inner(path, "GET", None, false, None, None)
     }
+    pub(crate) fn online_image(path: &str, cancel: Option<Arc<AtomicBool>>) -> Res<Vec<u8>> {
+        let api = Self {
+            base: "https://image.tmdb.org".into(),
+            cancel,
+            ..Default::default()
+        };
+        api.request_inner(
+            path,
+            "GET",
+            None,
+            false,
+            Some("Accept: image/jpeg\r\n"),
+            None,
+        )
+    }
     pub(crate) fn release_asset(path: &str, progress: &dyn Fn(usize)) -> Res<Vec<u8>> {
         let api = Self {
             base: "https://github.com".into(),
@@ -191,7 +206,9 @@ impl Api {
                 null(),
                 0,
             ))?;
-            if path.starts_with("/Sessions/Playing") {
+            if path.contains("/RemoteImages?") || self.base == "https://image.tmdb.org" {
+                WinHttpSetTimeouts(s.0, 2000, 2500, 3000, 4000);
+            } else if path.starts_with("/Sessions/Playing") {
                 WinHttpSetTimeouts(s.0, 1500, 2000, 2000, 3000);
             } else {
                 WinHttpSetTimeouts(s.0, 5000, 5000, 10000, 18000);

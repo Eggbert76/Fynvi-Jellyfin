@@ -306,7 +306,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
     u.sections
         .push(("Recently added".into(), vec![item.clone(); 24]));
     u.art.insert(
-        "/Items/demo/Images/Backdrop/0?maxWidth=240&quality=85".into(),
+        "/Items/demo/Images/Backdrop/0?maxWidth=240&quality=85&tag=art".into(),
         Some(Image::dusk()),
     );
     u.art.insert(
@@ -314,7 +314,7 @@ pub unsafe fn frame(h: HWND, u: &mut Ui, a: i32, b: i32) {
         Some(Image::dusk()),
     );
     u.art.insert(
-        "/Items/demo/Images/Backdrop/0?maxWidth=1920&quality=90".into(),
+        "/Items/demo/Images/Backdrop/0?maxWidth=1920&quality=90&tag=art".into(),
         Some(Image::dusk()),
     );
     for width in [936, 1180, 3440] {

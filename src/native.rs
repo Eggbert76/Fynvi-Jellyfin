@@ -135,11 +135,7 @@ impl NativeRenderer {
         let font = self.dwrite.CreateTextFormat(
             family,
             None,
-            if key.bold {
-                DWRITE_FONT_WEIGHT_SEMI_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            },
+            DWRITE_FONT_WEIGHT(crate::paint::text_weight(key.size, key.bold)),
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             key.size.max(1) as f32,

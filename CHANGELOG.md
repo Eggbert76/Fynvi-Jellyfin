@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.1.3 - Library polish
+
+- Accent-tinted glass unwatched badges adapt to the selected theme, with a solid reduced-transparency alternative.
+- Series library captions show the release year without repeating the item type.
+
+## 4.1.2 - Typography and artwork
+
+- Stronger section headings and a clearer three-line hierarchy for episode resume cards, with consistent text weights across rendering engines.
+- Prefer provider-supplied TMDB posters for movies and series, with a local Jellyfin fallback. Optional connected Seerr can supply the poster when Jellyfin's remote artwork endpoint is unavailable. Artwork on the server stays unchanged.
+- Jellyfin artwork cache keys include image revision tags; updated posters, logos and backdrops appear when refreshed metadata is loaded.
+- Online poster lookup uses spare background artwork capacity and a daily cache. Disable it in Appearance to use only Jellyfin's artwork.
+
 ## 4.1.1 - Mini-player repaint fix
 
 - Restore the library behind the mini-player as it moves and snaps to a corner, preventing black trails without redrawing the entire page.
